@@ -1,0 +1,83 @@
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export type EnginePhase = "detecting" | "ready" | "not-found" | "error";
+
+export type EngineCommandKind =
+  | "probe"
+  | "help"
+  | "doctor"
+  | "doctor_auth"
+  | "self_check";
+
+export interface EngineRunResult {
+  kind: string;
+  ok: boolean;
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  timedOut: boolean;
+}
+
+export interface EngineProbe {
+  mode: "bridge" | "browser";
+  phase: EnginePhase;
+  version: string | null;
+  executable: string | null;
+  platform: string;
+  commands: string[];
+  message: string;
+  probedAt: string;
+}
+
+export type CheckState = "pass" | "fail" | "warning" | "unknown" | "not-applicable";
+
+export interface HealthCheck {
+  id: string;
+  state: CheckState;
+  detail: string;
+  group: "engine" | "desktop" | "models" | "voice" | "system";
+}
+
+export interface EngineFacts {
+  daemon: { state: CheckState; detail: string };
+  ipc: { state: CheckState; detail: string };
+  capture: { state: CheckState; detail: string };
+  inputInjection: { state: CheckState; detail: string };
+  inputMonitor: { state: CheckState; detail: string };
+  hud: { state: CheckState; detail: string };
+  microphone: { state: CheckState; detail: string };
+  recording: { state: CheckState; detail: string };
+  mcp: { state: CheckState; detail: string };
+  models: { state: CheckState; detail: string };
+  checks: HealthCheck[];
+  roles: { role: string; provider: string; model: string; endpoint: string; state: CheckState }[];
+}
+
+export interface EngineEvent {
+  id: string;
+  at: string;
+  category: string;
+  level: "trace" | "debug" | "info" | "warn" | "error";
+  title: string;
+  detail: string;
+  raw: string;
+}
+
+export interface AppErrorShape {
+  code: string;
+  message: string;
+  userMessage: string;
+  category:
+    | "ENGINE"
+    | "CONNECTION"
+    | "CONFIG"
+    | "MODEL"
+    | "PERMISSION"
+    | "SECURITY"
+    | "VALIDATION"
+    | "FILESYSTEM"
+    | "UNKNOWN";
+  recoverable: boolean;
+  details?: unknown;
+}

@@ -1,0 +1,455 @@
+import type {
+  AppErrorShape,
+  CheckState,
+  EngineCommandKind,
+  EngineEvent,
+  EngineFacts,
+  EnginePhase,
+  EngineProbe,
+  EngineRunResult,
+  HealthCheck,
+  Json,
+} from "./types";
+
+/**
+ * Engine adapter.
+ *
+ * In a plain browser there is no engine: the UI shows an honest
+ * "engine not connected" state and never presents sample data. The Tauri build talks to the DeskDive binary through
+ * a small, allowlisted Rust bridge (no shell, separated argv, timeouts, output
+ * limits). Every command used here is one named in the upstream documentation:
+ * --version, --help, doctor --json [--auth], self-check, events --jsonl and
+ * connect <host>.
+ */
+
+export const ENGINE_REPO = "https://github.com/lymvista/DeskDive";
+export const ENGINE_DOCS = "https://github.com/lymvista/DeskDive/tree/main/docs";
+export const ENGINE_RELEASES = "https://github.com/lymvista/DeskDive/releases";
+export const AUDIT_COMMIT = "14618ab32119b60b5bb238c6bb4e2f7264d063ee";
+export const AUDIT_RELEASE = "v0.5.2";
+export const GUI_VERSION = "0.1.0";
+
+export const CONNECT_HOSTS = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "cursor",
+  "antigravity",
+  "github-copilot",
+] as const;
+export type ConnectHost = (typeof CONNECT_HOSTS)[number];
+
+export const PANEL_ROLES = ["brain", "motor", "verify"] as const;
+
+interface TauriGlobal {
+  core?: { invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> };
+  event?: {
+    listen?: <T = unknown>(
+      name: string,
+      handler: (event: { payload: T }) => void,
+    ) => Promise<() => void>;
+  };
+}
+
+function tauri(): TauriGlobal | null {
+  const candidate = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+  return candidate?.core?.invoke ? candidate : null;
+}
+
+export function isBridge(): boolean {
+  return tauri() !== null;
+}
+
+export function makeError(
+  code: string,
+  userMessage: string,
+  category: AppErrorShape["category"] = "UNKNOWN",
+  details?: unknown,
+  recoverable = true,
+): AppErrorShape {
+  return { code, message: details instanceof Error ? details.message : String(details ?? userMessage), userMessage, category, recoverable, details };
+}
+
+export class EngineError extends Error {
+  shape: AppErrorShape;
+  constructor(shape: AppErrorShape) {
+    super(shape.userMessage);
+    this.name = "EngineError";
+    this.shape = shape;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Redaction used before diagnostics export, log copying and error display.
+// ---------------------------------------------------------------------------
+const REDACTIONS: Array<[RegExp, string]> = [
+  [/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/gi, "$1[redacted]"],
+  [/\b(sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{12,})\b/g, "[redacted]"],
+  [/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1[redacted]"],
+  [/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)["']?\s*[:=]\s*)["'][^"']*["']/gi, '$1"[redacted]"'],
+  [/(\bhttps?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[redacted]@"],
+];
+
+export function redact(text: string): string {
+  let output = text ?? "";
+  for (const [pattern, replacement] of REDACTIONS) output = output.replace(pattern, replacement);
+  return output;
+}
+
+export function redactValue(value: Json, depth = 0): Json {
+  if (depth > 8) return "[depth limit]";
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, depth + 1));
+  if (value && typeof value === "object") {
+    const out: { [key: string]: Json } = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (/token|secret|password|passwd|api[_-]?key|credential/i.test(key)) {
+        out[key] = "[redacted]";
+      } else {
+        out[key] = redactValue(child, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers for reading the engine's JSON without hard-coding a schema that was
+// not verified in the audit. If a field is absent, the UI shows Unknown.
+// ---------------------------------------------------------------------------
+export function safeJson(text: string): Json | null {
+  try {
+    return JSON.parse(text) as Json;
+  } catch {
+    return null;
+  }
+}
+
+export function traceValue(root: Json | null, keys: string[]): Json | undefined {
+  if (root === null || typeof root !== "object") return undefined;
+  const wanted = new Set(keys.map((key) => key.toLowerCase()));
+  const queue: Json[] = [root];
+  let visited = 0;
+  while (queue.length && visited < 5000) {
+    const node = queue.shift() as Json;
+    visited += 1;
+    if (Array.isArray(node)) {
+      queue.push(...node);
+      continue;
+    }
+    if (node && typeof node === "object") {
+      for (const [key, value] of Object.entries(node)) {
+        if (wanted.has(key.toLowerCase())) return value;
+      }
+      queue.push(...Object.values(node));
+    }
+  }
+  return undefined;
+}
+
+const OK_WORDS = /(^|[^a-z])(ok|okay|ready|pass|passed|healthy|running|connected|enabled|available|true|yes)($|[^a-z])/i;
+const FAIL_WORDS = /(^|[^a-z])(fail|failed|error|down|stopped|disabled|missing|unavailable|not found|denied|false|no)($|[^a-z])/i;
+const WARN_WORDS = /(^|[^a-z])(warn|warning|degraded|limited|partial|pending)($|[^a-z])/i;
+
+function shortText(value: unknown, max = 120): string {
+  let text: string;
+  if (typeof value === "string") text = value;
+  else if (typeof value === "number" || typeof value === "boolean") text = String(value);
+  else if (value === undefined || value === null) return "not reported";
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+export function normalizeStatus(value: unknown): { state: CheckState; detail: string } {
+  if (value === undefined || value === null) return { state: "unknown", detail: "not reported" };
+  if (typeof value === "boolean") return { state: value ? "pass" : "fail", detail: value ? "yes" : "no" };
+  if (typeof value === "string") {
+    if (WARN_WORDS.test(value)) return { state: "warning", detail: value };
+    if (FAIL_WORDS.test(value)) return { state: "fail", detail: value };
+    if (OK_WORDS.test(value)) return { state: "pass", detail: value };
+    return { state: "unknown", detail: value };
+  }
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    const explicit = obj.state ?? obj.status ?? obj.ok ?? obj.result ?? obj.available;
+    if (explicit !== undefined) {
+      const base = normalizeStatus(explicit);
+      const extras = Object.entries(obj)
+        .filter(([key]) => !["state", "status", "ok", "result", "available"].includes(key))
+        .slice(0, 3)
+        .map(([key, child]) => `${key}: ${shortText(child, 48)}`);
+      return { state: base.state, detail: extras.length ? extras.join(" · ") : base.detail };
+    }
+    return { state: "unknown", detail: shortText(obj) };
+  }
+  return { state: "unknown", detail: shortText(value) };
+}
+
+function fact(doctor: Json | null, keys: string[]) {
+  return normalizeStatus(traceValue(doctor, keys));
+}
+
+function extractRoles(doctor: Json | null): EngineFacts["roles"] {
+  const raw = traceValue(doctor, ["roles", "model_roles", "role_routes"]);
+  const out: EngineFacts["roles"] = [];
+  const pushRole = (role: string, value: unknown) => {
+    const obj = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    const status = normalizeStatus(obj.state ?? obj.status ?? obj.ok ?? obj.ready ?? (value ? undefined : "not configured"));
+    out.push({
+      role,
+      provider: shortText(obj.provider ?? obj.kind ?? obj.backend ?? "—", 40),
+      model: shortText(obj.model ?? obj.model_id ?? obj.name ?? "—", 48),
+      endpoint: typeof (obj.endpoint ?? obj.base_url ?? obj.url) === "string" ? shortText(obj.endpoint ?? obj.base_url ?? obj.url, 80) : "—",
+      state: status.state,
+    });
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        const obj = item as Record<string, unknown>;
+        pushRole(shortText(obj.role ?? obj.name ?? "role", 24), obj);
+      }
+    }
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [role, value] of Object.entries(raw)) pushRole(role, value);
+  }
+  return out;
+}
+
+function buildChecks(parts: Array<{ id: string; group: HealthCheck["group"]; fact: { state: CheckState; detail: string } }>): HealthCheck[] {
+  return parts.map(({ id, group, fact }) => ({ id, group, state: fact.state, detail: fact.detail }));
+}
+
+export function extractFacts(doctor: Json | null): EngineFacts {
+  const daemon = fact(doctor, ["daemon", "daemon_status"]);
+  const ipc = fact(doctor, ["ipc", "ipc_status", "control_plane", "transport"]);
+  const capture = fact(doctor, ["capture", "desktop_capture", "screen_capture"]);
+  const inputInjection = fact(doctor, ["input_injection", "injection", "input_control", "input"]);
+  const inputMonitor = fact(doctor, ["input_monitoring", "monitor", "input_monitor"]);
+  const hud = fact(doctor, ["hud", "overlay"]);
+  const microphone = fact(doctor, ["microphone", "mic", "audio_input"]);
+  const recording = fact(doctor, ["recording", "recordings"]);
+  const mcp = fact(doctor, ["mcp", "mcp_server", "clients"]);
+  const models = fact(doctor, ["models", "inference", "providers"]);
+  const roles = extractRoles(doctor);
+  const checks = buildChecks([
+    { id: "engine", group: "engine", fact: normalizeStatus(traceValue(doctor, ["engine", "ready"]) ?? (doctor ? "reported" : undefined)) },
+    { id: "daemon", group: "engine", fact: daemon },
+    { id: "ipc", group: "engine", fact: ipc },
+    { id: "capture", group: "desktop", fact: capture },
+    { id: "injection", group: "desktop", fact: inputInjection },
+    { id: "monitor", group: "desktop", fact: inputMonitor },
+    { id: "hud", group: "desktop", fact: hud },
+    { id: "models", group: "models", fact: roles.length ? { state: roles.every((r) => r.state === "pass") ? "pass" : roles.some((r) => r.state === "fail") ? "fail" : "warning", detail: `${roles.length} role(s) reported` } : models },
+    { id: "microphone", group: "voice", fact: microphone },
+    { id: "recording", group: "voice", fact: recording },
+    { id: "mcp", group: "system", fact: mcp },
+  ]);
+  return { daemon, ipc, capture, inputInjection, inputMonitor, hud, microphone, recording, mcp, models, checks, roles };
+}
+
+export function disconnectedProbe(): EngineProbe {
+  return {
+    mode: "browser",
+    phase: "not-found",
+    version: null,
+    executable: null,
+    platform: "browser",
+    commands: [],
+    message: "Engine not connected. Open DeskDive Desktop (the installed app) to reach the DeskDive engine.",
+    probedAt: new Date().toISOString(),
+  };
+}
+
+export function parseHelpCommands(help: string): string[] {
+  const found: string[] = [];
+  for (const line of help.split(/\r?\n/)) {
+    const match = /^\s{2,}([a-z][a-z0-9-]*)\b/.exec(line);
+    if (match && !["usage", "options", "arguments", "commands"].includes(match[1])) {
+      if (!found.includes(match[1])) found.push(match[1]);
+    }
+  }
+  return found;
+}
+
+export function parseVersion(result: EngineRunResult | null, probe: EngineRunResult | null): string | null {
+  for (const candidate of [probe?.stdout, result?.stdout]) {
+    const line = (candidate ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean);
+    if (line) {
+      const match = /\bv?\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?(?:\+[\w.-]+)?\b/i.exec(line);
+      return match ? match[0] : line.slice(0, 80);
+    }
+  }
+  return null;
+}
+
+export function parseEventLine(line: string, index: number): EngineEvent | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const parsed = safeJson(trimmed);
+  const id = `evt-${Date.now()}-${index}`;
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>;
+    const levelRaw = String(obj.level ?? obj.severity ?? "info").toLowerCase();
+    const level: EngineEvent["level"] = ["trace", "debug", "info", "warn", "warning", "error"].includes(levelRaw)
+      ? (levelRaw === "warning" ? "warn" : (levelRaw as EngineEvent["level"]))
+      : "info";
+    const atRaw = obj.at ?? obj.time ?? obj.timestamp ?? obj.ts ?? "";
+    let at = String(atRaw);
+    if (typeof atRaw === "number") {
+      const ms = atRaw < 1e12 ? atRaw * 1000 : atRaw;
+      at = new Date(ms).toISOString();
+    }
+    const title = shortText(obj.event ?? obj.kind ?? obj.type ?? obj.message ?? "event", 80);
+    const detail = shortText(obj.detail ?? obj.data ?? obj.payload ?? obj.message ?? obj, 240);
+    return {
+      id: String(obj.id ?? id),
+      at: at || new Date().toISOString(),
+      category: shortText(obj.category ?? obj.source ?? obj.module ?? obj.kind ?? "engine", 28),
+      level,
+      title,
+      detail,
+      raw: trimmed,
+    };
+  }
+  return {
+    id,
+    at: new Date().toISOString(),
+    category: "raw",
+    level: "info",
+    title: trimmed.slice(0, 80),
+    detail: trimmed.slice(0, 240),
+    raw: trimmed,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Bridge calls
+// ---------------------------------------------------------------------------
+async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  const api = tauri();
+  if (!api?.core?.invoke) {
+    throw new EngineError(
+      makeError("NO_BRIDGE", "Engine not connected. This action needs the installed DeskDive Desktop app.", "CONNECTION"),
+    );
+  }
+  try {
+    return await api.core.invoke<T>(cmd, args);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new EngineError(makeError("BRIDGE_ERROR", message, "ENGINE", error));
+  }
+}
+
+export async function probeEngine(configuredPath = ""): Promise<EngineProbe> {
+  if (!isBridge()) return disconnectedProbe();
+  const base: EngineProbe = {
+    mode: "bridge",
+    phase: "detecting",
+    version: null,
+    executable: null,
+    platform: `${navigator.platform || "Windows"} · desktop`,
+    commands: [],
+    message: "",
+    probedAt: new Date().toISOString(),
+  };
+  let probeResult: EngineRunResult;
+  try {
+    probeResult = await invoke<EngineRunResult>("engine_run", {
+      kind: "probe",
+      configuredPath: configuredPath.trim() || null,
+    });
+  } catch (error) {
+    const shape = error instanceof EngineError ? error.shape : makeError("PROBE_FAILED", String(error), "ENGINE", error);
+    return { ...base, phase: "error", message: shape.userMessage };
+  }
+  if (!probeResult.ok) {
+    const missing = /ENGINE_NOT_FOUND/i.test(probeResult.stderr) || probeResult.code === null;
+    const phase: EnginePhase = missing ? "not-found" : "error";
+    return {
+      ...base,
+      phase,
+      message: redact(probeResult.stderr || probeResult.stdout || "DeskDive engine was not found.").slice(0, 600),
+    };
+  }
+  const help = await invoke<EngineRunResult>("engine_run", { kind: "help", configuredPath: configuredPath.trim() || null }).catch(() => null);
+  const executableMatch = /DeskDive at ([^\r\n]+)/i.exec(probeResult.stderr + "\n" + probeResult.stdout);
+  return {
+    ...base,
+    phase: "ready",
+    version: parseVersion(null, probeResult),
+    executable: executableMatch ? executableMatch[1].trim() : null,
+    commands: help?.ok ? parseHelpCommands(help.stdout) : [],
+    message: "DeskDive engine found.",
+    probedAt: new Date().toISOString(),
+  };
+}
+
+export async function runEngine(
+  kind: EngineCommandKind,
+  configuredPath = "",
+): Promise<EngineRunResult> {
+  return invoke<EngineRunResult>("engine_run", {
+    kind,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
+  if (!CONNECT_HOSTS.includes(host)) {
+    throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
+  }
+  return invoke<EngineRunResult>("engine_connect", { host, configuredPath: configuredPath.trim() || null });
+}
+
+export interface EventStreamHandle {
+  stop: () => Promise<void>;
+}
+
+export async function startEventStream(
+  onEvent: (event: EngineEvent, line: string) => void,
+  onEnd: (reason: string) => void,
+): Promise<EventStreamHandle> {
+  const api = tauri();
+  if (!api?.core?.invoke) {
+    throw new EngineError(
+      makeError("NO_BRIDGE", "Live events need the DeskDive Desktop app.", "CONNECTION"),
+    );
+  }
+  const listen = api.event?.listen;
+  if (!listen) {
+    throw new EngineError(makeError("NO_EVENT_API", "The desktop bridge did not expose the event API.", "ENGINE"));
+  }
+  let counter = 0;
+  const unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
+    const data = payload.payload;
+    if (data.done) {
+      onEnd(data.error || "event stream closed");
+      return;
+    }
+    const event = parseEventLine(data.line, counter++);
+    if (event) onEvent(event, data.line);
+  });
+  await invoke("start_events", {});
+  return {
+    stop: async () => {
+      try {
+        await invoke("stop_events", {});
+      } finally {
+        unlisten();
+      }
+    },
+  };
+}
+
+export async function stopEventStream(): Promise<void> {
+  if (!isBridge()) return;
+  await invoke("stop_events", {}).catch(() => undefined);
+}

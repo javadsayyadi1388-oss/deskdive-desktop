@@ -1,0 +1,632 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import FloatingBar from "../bar/FloatingBar";
+import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
+import { EngineBadge } from "../components/shell";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
+import { Icon } from "../icons";
+import { ROUTE_META, tabParam, type Route } from "../routes";
+import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
+import type { EngineCommandKind } from "../engine/types";
+
+function useTab(route: Route, fallback: string): [string, (id: string) => void] {
+  const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
+  useEffect(() => {
+    const onHash = () => setTab(tabParam(window.location.hash) ?? fallback);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [fallback]);
+  const change = (id: string) => { setTab(id); window.history.replaceState(null, "", `#/${route}?tab=${id}`); };
+  return [tab, change];
+}
+
+function head(route: Route) {
+  return ROUTE_META[route];
+}
+
+function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
+  const { t } = useApp();
+  const shown = limit ? runs.slice(0, limit) : runs;
+  if (!shown.length) return <EmptyState title={t("Nothing yet", "هنوز چیزی نیست")}
+    body={t("Engine commands you run from this window will appear here.", "فرمان‌های موتوری که از این پنجره اجرا کنید اینجا می‌آید.")} />;
+  return (
+    <div className="list">
+      {shown.map((run) => (
+        <Row key={run.id} icon="terminal"
+          title={<span className="mono" dir="ltr">{run.command}</span>}
+          detail={<>{formatDateTime(run.at)} · {formatDuration(run.durationMs)}{run.timedOut ? ` · ${t("timed out", "مهلت تمام شد")}` : ""}</>}
+          end={<Badge tone={run.ok ? "success" : "error"}>{run.ok ? t("Done", "انجام شد") : `${t("Failed", "ناموفق")}${run.code !== null ? ` · ${run.code}` : ""}`}</Badge>} />
+      ))}
+    </div>
+  );
+}
+
+/* ---------------------------------- Home ---------------------------------- */
+export function Home() {
+  const { t, connected, probe, history, navigate, setOnboardingOpen, prefs } = useApp();
+  const meta = head("home");
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <p className="home-ask hand">{t("What should DeskDive do?", "دسک‌دایو چه کار کند؟")}</p>
+      <div className="home-bar"><FloatingBar embedded /></div>
+      <div className="list">
+        <Row icon="power" title={connected ? t("Engine ready", "موتور آماده است") : t("Engine not connected", "موتور وصل نیست")}
+          detail={connected
+            ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
+            : t("Open the installed desktop app, or finish setup.", "برنامهٔ نصب‌شده را باز کنید یا راه‌اندازی را تمام کنید.")}
+          end={connected ? <Badge tone="success">{t("Ready", "آماده")}</Badge>
+            : <button className="btn btn-small btn-primary" onClick={() => setOnboardingOpen(true)}>{t("Setup guide", "راهنمای راه‌اندازی")}</button>} />
+        <Row icon="shieldCheck" title={t("Safety preset", "پیش‌تنظیم ایمنی")}
+          detail={prefs.safety === "careful" ? t("Careful — confirm more often", "محتاط — تأیید بیشتر")
+            : prefs.safety === "faster" ? t("Faster — fewer prompts, HUD still guards risky actions", "سریع‌تر — پرسش کمتر، HUD هنوز کار پرخطر را نگه می‌دارد")
+            : t("Balanced", "متعادل")}
+          end={<button className="btn btn-small" onClick={() => navigate("system", "safety")}>{t("Change", "تغییر")}</button>} />
+        <Row icon="sparkle" title={t("Floating bar", "نوار شناور")}
+          detail={t("Bottom-center bar with the state orb. Esc collapses it.", "نوار پایین صفحه با گوی حالت. با Esc جمع می‌شود.")}
+          end={<a className="btn btn-small" href="#/bar">{t("Open", "باز کردن")}</a>} />
+      </div>
+      <h2 className="section-title">{t("Recent activity", "فعالیت اخیر")}</h2>
+      <RunList runs={history} limit={5} />
+    </section>
+  );
+}
+
+/* ---------------------------------- Live ---------------------------------- */
+function PointerStudio() {
+  const { t, prefs, setPrefs } = useApp();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const points = useRef<Array<{ x: number; y: number; at: number }>>([]);
+  const ripples = useRef<Array<{ x: number; y: number; at: number }>>([]);
+  const pointer = prefs.pointer;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let raf = 0;
+    const draw = () => {
+      const { width, height } = canvas;
+      ctx.clearRect(0, 0, width, height);
+      const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#0E7C7B";
+      const now = performance.now();
+      points.current = points.current.filter((p) => now - p.at < 900);
+      ripples.current = ripples.current.filter((r) => now - r.at < 600);
+      const trail = points.current.slice(-Math.max(0, pointer.trail));
+      ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.lineCap = "round";
+      ctx.beginPath();
+      trail.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+      ctx.stroke();
+      const last = points.current[points.current.length - 1];
+      if (last && pointer.ring) {
+        ctx.strokeStyle = accent; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(last.x, last.y, pointer.radius, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.beginPath(); ctx.arc(last.x, last.y, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+      if (pointer.ripple) {
+        for (const r of ripples.current) {
+          const k = (now - r.at) / 600;
+          ctx.strokeStyle = accent; ctx.globalAlpha = 1 - k; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(r.x, r.y, 6 + k * pointer.radius * 1.6, 0, Math.PI * 2); ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [pointer]);
+
+  const pos = (e: React.PointerEvent) => {
+    const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
+    return { x: (e.clientX - rect.left) * (900 / rect.width), y: (e.clientY - rect.top) * (420 / rect.height) };
+  };
+
+  return (
+    <div>
+      <div className="live-frame">
+        <canvas ref={canvasRef} width={900} height={420} className="pointer-canvas"
+          aria-label={t("Pointer preview — move and click here", "پیش‌نمایش اشاره‌گر — اینجا حرکت و کلیک کنید")}
+          onPointerMove={(e) => points.current.push({ ...pos(e), at: performance.now() })}
+          onPointerDown={(e) => ripples.current.push({ ...pos(e), at: performance.now() })} />
+        <span className="live-frame-hint">{t("Move and click — this preview is local only", "حرکت و کلیک کنید — این پیش‌نمایش فقط محلی است")}</span>
+      </div>
+      <div className="list">
+        <Row icon="pointer" title={t("Trail length", "طول رد")} detail={`${pointer.trail}`}
+          end={<input type="range" min={0} max={60} value={pointer.trail} aria-label={t("Trail length", "طول رد")}
+            onChange={(e) => setPrefs({ pointer: { ...pointer, trail: Number(e.target.value) } })} />} />
+        <Row icon="eye" title={t("Target ring size", "اندازهٔ حلقهٔ هدف")} detail={`${pointer.radius}px`}
+          end={<input type="range" min={12} max={56} value={pointer.radius} aria-label={t("Target ring size", "اندازهٔ حلقهٔ هدف")}
+            onChange={(e) => setPrefs({ pointer: { ...pointer, radius: Number(e.target.value) } })} />} />
+        <Row icon="wave" title={t("Click ripple", "موج کلیک")} detail={t("A ring expands where a click lands.", "حلقه‌ای در محل کلیک باز می‌شود.")}
+          end={<Switch label={t("Click ripple", "موج کلیک")} checked={pointer.ripple}
+            onChange={(v) => setPrefs({ pointer: { ...pointer, ripple: v } })} />} />
+        <Row icon="monitor" title={t("Target ring", "حلقهٔ هدف")} detail={t("Shown before DeskDive clicks.", "قبل از کلیک دسک‌دایو نشان داده می‌شود.")}
+          end={<Switch label={t("Target ring", "حلقهٔ هدف")} checked={pointer.ring}
+            onChange={(v) => setPrefs({ pointer: { ...pointer, ring: v } })} />} />
+      </div>
+      <p className="hint">{t("Saved locally. The engine draws the real ring on your desktop; this page only previews the style.",
+        "محلی ذخیره می‌شود. حلقهٔ واقعی روی دسکتاپ را موتور می‌کشد؛ این صفحه فقط سبک را پیش‌نمایش می‌دهد.")}</p>
+    </div>
+  );
+}
+
+export function Live() {
+  const { t, connected, facts, doctorAt, runKind } = useApp();
+  const [tab, setTab] = useTab("live", "desktop");
+  const meta = head("live");
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "desktop", en: "Live desktop", fa: "دسکتاپ زنده" },
+        { id: "pointer", en: "Pointer studio", fa: "استودیوی اشاره‌گر" },
+      ]} />
+      {tab === "pointer" ? <PointerStudio /> : !connected ? <EngineEmpty /> : (
+        <div>
+          <div className="live-frame live-frame-empty">
+            <p className="hand live-frame-title">{t("No live frame is streamed to this window", "هیچ قاب زنده‌ای به این پنجره پخش نمی‌شود")}</p>
+            <p className="hint">{t("Capture health below comes from the engine's doctor report. The engine's own HUD annotates your real desktop.",
+              "سلامت ضبط در زیر از گزارش doctor موتور می‌آید. HUD خود موتور روی دسکتاپ واقعی شما حاشیه می‌نویسد.")}</p>
+          </div>
+          <div className="list">
+            {([
+              ["monitor", t("Screen capture", "ضبط صفحه"), facts.capture],
+              ["pointer", t("Input injection", "تزریق ورودی"), facts.inputInjection],
+              ["keyboard", t("Input monitoring", "پایش ورودی"), facts.inputMonitor],
+              ["eye", t("HUD overlay", "پوشش HUD"), facts.hud],
+              ["power", t("Daemon", "دیمن"), facts.daemon],
+              ["link", "IPC", facts.ipc],
+            ] as const).map(([icon, label, fact]) => (
+              <Row key={label} icon={icon} title={label} detail={<span dir="auto">{fact.detail}</span>}
+                end={<Badge tone={checkTone(fact.state)}>{checkLabel(fact.state, t("en", "fa") === "fa" ? "fa" : "en")}</Badge>} />
+            ))}
+          </div>
+          <div className="btn-row">
+            <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor"); setBusy(false); }}>
+              <Icon name="refresh" size={15} />{busy ? t("Refreshing…", "در حال تازه‌سازی…") : t("Refresh report", "تازه‌سازی گزارش")}
+            </button>
+            {doctorAt && <span className="hint">{t("Last report", "آخرین گزارش")}: {formatDateTime(doctorAt)}</span>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------ Models & Voice ----------------------------- */
+const ROLE_LABELS: Record<string, [string, string]> = {
+  brain: ["Brain — decides what to do", "مغز — تصمیم می‌گیرد چه کند"],
+  motor: ["Motor — moves and clicks", "حرکت — جابه‌جا می‌شود و کلیک می‌کند"],
+  verify: ["Verify — checks the result", "تأیید — نتیجه را بررسی می‌کند"],
+  speech: ["Speech — voice in and out", "گفتار — صدای ورودی و خروجی"],
+  judge: ["Judge — safety decisions", "تصمیم — تصمیم‌های ایمنی"],
+};
+
+export function ModelsVoice() {
+  const { t, lang, connected, facts, runKind, pushToast } = useApp();
+  const [tab, setTab] = useTab("models", "models");
+  const meta = head("models");
+  const [mic, setMic] = useState<"idle" | "testing" | "ok" | "denied">("idle");
+  const [busy, setBusy] = useState(false);
+
+  const testMic = async () => {
+    setMic("testing");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      setMic("ok");
+    } catch { setMic("denied"); }
+  };
+  const speak = () => {
+    if (!("speechSynthesis" in window)) {
+      pushToast("warning", t("Speech output unavailable", "خروجی گفتار در دسترس نیست"));
+      return;
+    }
+    const utter = new SpeechSynthesisUtterance(lang === "fa" ? "سلام، دسک‌دایو آماده است." : "Hello, DeskDive is ready.");
+    utter.lang = lang === "fa" ? "fa-IR" : "en-US";
+    window.speechSynthesis.speak(utter);
+  };
+
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "models", en: "Models", fa: "مدل‌ها" },
+        { id: "voice", en: "Voice", fa: "صدا" },
+      ]} />
+      {tab === "voice" ? (
+        <div className="list">
+          <Row icon="mic" title={t("Microphone (this computer)", "میکروفون (همین کامپیوتر)")}
+            detail={mic === "ok" ? t("Access granted and released.", "دسترسی داده و آزاد شد.")
+              : mic === "denied" ? t("Blocked by the browser/OS. Allow it, then test again.", "مرورگر/سیستم مسدودش کرده. اجازه دهید و دوباره تست کنید.")
+              : t("Tested locally; nothing is recorded or sent.", "محلی تست می‌شود؛ چیزی ضبط یا ارسال نمی‌شود.")}
+            end={<button className="btn btn-small" onClick={() => void testMic()} disabled={mic === "testing"}>
+              {mic === "testing" ? t("Testing…", "در حال تست…") : t("Test", "تست")}</button>} />
+          <Row icon="wave" title={t("Speech output (this computer)", "خروجی گفتار (همین کامپیوتر)")}
+            detail={t("Uses the system voice. Engine voice settings are reported by doctor.", "از صدای سیستم استفاده می‌کند. تنظیمات صدای موتور را doctor گزارش می‌دهد.")}
+            end={<button className="btn btn-small" onClick={speak}>{t("Play sample phrase", "پخش جملهٔ نمونه")}</button>} />
+          <Row icon="voice" title={t("Engine microphone", "میکروفون موتور")}
+            detail={connected ? <span dir="auto">{facts.microphone.detail}</span> : t("Engine not connected — not reported.", "موتور وصل نیست — گزارش نشده.")}
+            end={<Badge tone={connected ? checkTone(facts.microphone.state) : "neutral"}>{checkLabel(connected ? facts.microphone.state : "unknown", lang)}</Badge>} />
+          <Row icon="database" title={t("Recordings", "ضبط‌ها")}
+            detail={connected ? <span dir="auto">{facts.recording.detail}</span> : t("Engine not connected — not reported.", "موتور وصل نیست — گزارش نشده.")}
+            end={<Badge tone={connected ? checkTone(facts.recording.state) : "neutral"}>{checkLabel(connected ? facts.recording.state : "unknown", lang)}</Badge>} />
+        </div>
+      ) : !connected ? <EngineEmpty /> : facts.roles.length === 0 ? (
+        <EmptyState title={t("No model roles reported", "هیچ نقش مدلی گزارش نشد")}
+          body={t("The doctor report contained no model roles. Configure a local Ollama model or an API key through the engine, then refresh.",
+            "گزارش doctor هیچ نقش مدلی نداشت. مدل محلی اولما یا کلید API را از مسیر موتور تنظیم کنید و تازه‌سازی کنید.")}
+          action={<button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor_auth"); setBusy(false); }}>
+            {t("Run doctor --auth", "اجرای doctor --auth")}</button>} />
+      ) : (
+        <div>
+          <div className="list">
+            {facts.roles.map((role) => {
+              const label = ROLE_LABELS[role.role.toLowerCase()];
+              return (
+                <Row key={role.role} icon="models"
+                  title={label ? t(label[0], label[1]) : role.role}
+                  detail={<span className="mono" dir="ltr">{role.provider} · {role.model}{role.endpoint !== "—" ? ` · ${role.endpoint}` : ""}</span>}
+                  end={<Badge tone={checkTone(role.state)}>{checkLabel(role.state, lang)}</Badge>} />
+              );
+            })}
+          </div>
+          <p className="hint">{t("As reported by the engine. Model choice and API keys are managed by the engine, never stored in this window.",
+            "همان‌طور که موتور گزارش داده. انتخاب مدل و کلیدها با موتور است و هرگز در این پنجره ذخیره نمی‌شود.")}</p>
+          <div className="btn-row">
+            <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor_auth"); setBusy(false); }}>
+              <Icon name="refresh" size={15} />{t("Test connections (doctor --auth)", "تست اتصال‌ها (doctor --auth)")}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* -------------------------------- Activity -------------------------------- */
+export function Activity() {
+  const { t, lang, connected, history, events, streamState, streamError, toggleStream, clearEvents, pushToast } = useApp();
+  const [tab, setTab] = useTab("activity", "sessions");
+  const [filter, setFilter] = useState("");
+  const meta = head("activity");
+  const shown = useMemo(() => events.filter((e) =>
+    !filter || `${e.category} ${e.title} ${e.detail}`.toLowerCase().includes(filter.toLowerCase())), [events, filter]);
+
+  const exportEvents = () => {
+    const text = shown.map((e) => redact(e.raw)).join("\n");
+    downloadText(`deskdive-events-${safeFileStamp()}.jsonl`, text, "application/x-ndjson;charset=utf-8");
+    pushToast("success", t("Redacted events exported", "رویدادهای پاک‌سازی‌شده بیرون داده شد"), `${shown.length}`);
+  };
+
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "sessions", en: "Sessions", fa: "نشست‌ها" },
+        { id: "monitoring", en: "Event stream", fa: "جریان رویداد" },
+        { id: "memory", en: "Memory", fa: "حافظه" },
+      ]} />
+      {tab === "sessions" && <RunList runs={history} />}
+      {tab === "monitoring" && (
+        <div>
+          <div className="btn-row">
+            <button className={cx("btn", streamState !== "running" && "btn-primary")} onClick={() => void toggleStream()}>
+              <Icon name={streamState === "running" ? "stop" : "play"} size={15} />
+              {streamState === "running" ? t("Stop stream", "توقف جریان") : t("Start stream", "شروع جریان")}
+            </button>
+            <input className="input input-inline" value={filter} onChange={(e) => setFilter(e.target.value)}
+              placeholder={t("Filter events…", "فیلتر رویدادها…")} aria-label={t("Filter events", "فیلتر رویدادها")} />
+            <button className="btn" onClick={exportEvents} disabled={!shown.length}>
+              <Icon name="download" size={15} />{t("Export redacted", "خروجی پاک‌سازی‌شده")}
+            </button>
+            <button className="btn btn-ghost" onClick={clearEvents} disabled={!events.length}>{t("Clear", "پاک‌کردن")}</button>
+            <Badge tone={streamState === "running" ? "success" : streamState === "error" ? "error" : "neutral"}>
+              {streamState === "running" ? t("Streaming", "در حال پخش") : streamState === "error" ? t("Stream error", "خطای جریان") : t("Idle", "بیکار")}
+            </Badge>
+          </div>
+          {streamError && <p className="note note-error" dir="auto">{streamError}</p>}
+          {!connected && streamState !== "running"
+            ? <EngineEmpty what={t("The live event stream comes from the engine. Connect it to see real events here — nothing is simulated.",
+                "جریان زندهٔ رویداد از موتور می‌آید. وصلش کنید تا رویداد واقعی ببینید — چیزی شبیه‌سازی نمی‌شود.")} />
+            : shown.length === 0
+              ? <EmptyState title={t("No events yet", "هنوز رویدادی نیست")} body={t("Start the stream and use DeskDive; events will land here.", "جریان را شروع کنید و از دسک‌دایو استفاده کنید؛ رویدادها اینجا می‌آید.")} />
+              : (
+                <div className="list">
+                  {shown.map((event) => (
+                    <Row key={event.id} icon="monitoring"
+                      title={<span dir="auto">{event.title}</span>}
+                      detail={<><span className="mono" dir="ltr">{formatClock(event.at, true)} · {event.category}</span>{" — "}<span dir="auto">{event.detail}</span></>}
+                      end={<Badge tone={event.level === "error" ? "error" : event.level === "warn" ? "warning" : "neutral"}>{event.level}</Badge>} />
+                  ))}
+                </div>
+              )}
+          <span className="sr-only">{lang}</span>
+        </div>
+      )}
+      {tab === "memory" && (
+        <div>
+          <EmptyState title={t("Memory is not exposed to this window", "حافظه در دسترس این پنجره نیست")}
+            body={connected
+              ? t("The engine is connected, but its IPC contract has no memory command, so nothing honest can be listed here yet.",
+                  "موتور وصل است، اما قرارداد IPC آن فرمان حافظه ندارد؛ پس هنوز چیزی صادقانه‌ای اینجا قابل فهرست‌کردن نیست.")
+              : t("Engine not connected, and its IPC contract has no memory command. Nothing is invented here.",
+                  "موتور وصل نیست و قرارداد IPC آن فرمان حافظه ندارد. اینجا چیزی ساخته نمی‌شود.")} />
+          <div className="list">
+            <Row icon="lock" title={t("What this window stores", "این پنجره چه نگه می‌دارد")}
+              detail={t("Only interface preferences (language, theme, engine path, pointer style) in local storage. No API keys, no screen content.",
+                "فقط تنظیمات رابط (زبان، پوسته، مسیر موتور، سبک اشاره‌گر) در حافظهٔ محلی. نه کلید API، نه محتوای صفحه.")} />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* --------------------------------- Connect -------------------------------- */
+const HOST_LABELS: Record<ConnectHost, [string, string]> = {
+  "claude-code": ["Claude Code", "Claude Code"],
+  codex: ["Codex", "Codex"],
+  opencode: ["OpenCode", "OpenCode"],
+  cursor: ["Cursor", "Cursor"],
+  antigravity: ["Antigravity", "Antigravity"],
+  "github-copilot": ["GitHub Copilot", "GitHub Copilot"],
+};
+const ENGINE_COMMANDS: Array<{ kind: EngineCommandKind; en: string; fa: string }> = [
+  { kind: "probe", en: "Engine version", fa: "نسخهٔ موتور" },
+  { kind: "help", en: "Engine help", fa: "راهنمای موتور" },
+  { kind: "doctor", en: "Doctor report", fa: "گزارش doctor" },
+  { kind: "doctor_auth", en: "Doctor with auth", fa: "doctor با احراز هویت" },
+  { kind: "self_check", en: "Offline self-check", fa: "خودآزمایی آفلاین" },
+];
+
+export function Connect() {
+  const { t, connected, connect, askConfirm, runKind, history } = useApp();
+  const [tab, setTab] = useTab("connect", "hosts");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [openRun, setOpenRun] = useState<string | null>(null);
+  const meta = head("connect");
+
+  const askConnect = (host: ConnectHost) => {
+    askConfirm({
+      title: t(`Connect ${HOST_LABELS[host][0]}?`, `اتصال ${HOST_LABELS[host][0]}؟`),
+      body: t(`This runs "deskdive connect ${host}" in the engine, which registers DeskDive as an MCP server for ${HOST_LABELS[host][0]}. You can undo it from that app's MCP settings.`,
+        `این کار «deskdive connect ${host}» را در موتور اجرا می‌کند و دسک‌دایو را به‌عنوان سرور MCP برای ${HOST_LABELS[host][0]} ثبت می‌کند. از تنظیمات MCP همان برنامه قابل برگشت است.`),
+      confirmLabel: t("Connect", "وصل کن"), cancelLabel: t("Cancel", "لغو"),
+      onConfirm: async () => { setBusy(host); await connect(host); setBusy(null); },
+    });
+  };
+
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "hosts", en: "Coding agents", fa: "عامل‌های کدنویسی" },
+        { id: "automation", en: "Engine commands", fa: "فرمان‌های موتور" },
+      ]} />
+      {tab === "hosts" ? (
+        <div>
+          {!connected && <p className="note">{t("Engine not connected — connecting a host needs the installed desktop app with a working engine.",
+            "موتور وصل نیست — اتصال میزبان به برنامهٔ دسکتاپ نصب‌شده با موتور سالم نیاز دارد.")}</p>}
+          <div className="list">
+            {CONNECT_HOSTS.map((host) => {
+              const last = history.find((r) => r.kind === `connect:${host}`);
+              return (
+                <Row key={host} icon="integrations" title={HOST_LABELS[host][0]}
+                  detail={<span className="mono" dir="ltr">deskdive connect {host}</span>}
+                  end={<>
+                    {last && <Badge tone={last.ok ? "success" : "error"}>{last.ok ? t("Connected", "متصل") : t("Last attempt failed", "تلاش آخر ناموفق")}</Badge>}
+                    <button className="btn btn-small" disabled={!connected || busy === host} onClick={() => askConnect(host)}>
+                      {busy === host ? t("Connecting…", "در حال اتصال…") : t("Connect", "وصل کن")}
+                    </button>
+                  </>} />
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div>
+          {!connected && <p className="note">{t("Engine not connected — these commands run only in the installed desktop app.",
+            "موتور وصل نیست — این فرمان‌ها فقط در برنامهٔ دسکتاپ نصب‌شده اجرا می‌شوند.")}</p>}
+          <div className="list">
+            {ENGINE_COMMANDS.map(({ kind, en, fa }) => {
+              const last = history.find((r) => r.kind === kind);
+              return (
+                <div key={kind}>
+                  <Row icon="terminal" title={t(en, fa)}
+                    detail={<span className="mono" dir="ltr">{COMMAND_LINES[kind]}</span>}
+                    end={<>
+                      {last && <button className="btn btn-small btn-ghost" onClick={() => setOpenRun(openRun === last.id ? null : last.id)}>
+                        {openRun === last.id ? t("Hide output", "پنهان‌کردن خروجی") : t("Output", "خروجی")}</button>}
+                      <button className="btn btn-small" disabled={!connected || busy === kind}
+                        onClick={async () => { setBusy(kind); const r = await runKind(kind); setBusy(null); if (r) setOpenRun(null); }}>
+                        {busy === kind ? t("Running…", "در حال اجرا…") : t("Run", "اجرا")}
+                      </button>
+                    </>} />
+                  {last && openRun === last.id && (
+                    <pre className="output" dir="ltr">{redact(last.stdout || last.stderr || "(no output)")}</pre>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <p className="hint">{t("Only these allowlisted commands exist. Output is redacted before it is shown or exported.",
+            "فقط همین فرمان‌های مجاز وجود دارند. خروجی قبل از نمایش یا صدور پاک‌سازی می‌شود.")}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* --------------------------------- System --------------------------------- */
+export function System() {
+  const { t, lang, prefs, setPrefs, connected, probe, facts, doctor, doctorAt, history, runKind, refreshEngine, probing, setOnboardingOpen, pushToast } = useApp();
+  const [tab, setTab] = useTab("system", "safety");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pathDraft, setPathDraft] = useState(prefs.enginePath);
+  const meta = head("system");
+
+  const run = async (kind: EngineCommandKind) => { setBusy(kind); await runKind(kind); setBusy(null); };
+  const exportDiagnostics = () => {
+    const bundle = {
+      gui: "DeskDive Desktop", guiVersion: GUI_VERSION, exportedAt: new Date().toISOString(),
+      probe, doctor: doctor ? redactValue(doctor) : null,
+      runs: history.map((r) => ({ ...r, stdout: redact(r.stdout), stderr: redact(r.stderr) })),
+    };
+    const text = JSON.stringify(bundle, null, 2);
+    downloadText(`deskdive-diagnostics-${safeFileStamp()}.json`, text, "application/json;charset=utf-8");
+    pushToast("success", t("Redacted diagnostics exported", "عیب‌یابی پاک‌سازی‌شده بیرون داده شد"), bytes(text.length));
+  };
+
+  const safetyOptions = [
+    { id: "careful" as const, en: "Careful", fa: "محتاط", descEn: "Confirm before most actions.", descFa: "قبل از بیشتر کارها تأیید بگیر." },
+    { id: "balanced" as const, en: "Balanced", fa: "متعادل", descEn: "Confirm risky actions only.", descFa: "فقط کارهای پرخطر را تأیید بگیر." },
+    { id: "faster" as const, en: "Faster", fa: "سریع‌تر", descEn: "Fewer prompts. The engine HUD still guards high-impact actions.", descFa: "پرسش کمتر. HUD موتور هنوز کارهای پراثر را نگه می‌دارد." },
+  ];
+
+  return (
+    <section className="page">
+      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
+      <Tabs active={tab} onChange={setTab} tabs={[
+        { id: "safety", en: "Safety", fa: "ایمنی" },
+        { id: "diagnostics", en: "Diagnostics", fa: "عیب‌یابی" },
+        { id: "settings", en: "Settings", fa: "تنظیمات" },
+        { id: "about", en: "About", fa: "درباره" },
+      ]} />
+
+      {tab === "safety" && (
+        <div>
+          <div className="list">
+            {safetyOptions.map((option) => (
+              <Row key={option.id} icon="safety" title={t(option.en, option.fa)} detail={t(option.descEn, option.descFa)}
+                end={<button className={cx("btn btn-small", prefs.safety === option.id && "btn-primary")}
+                  aria-pressed={prefs.safety === option.id} onClick={() => setPrefs({ safety: option.id })}>
+                  {prefs.safety === option.id ? t("Active", "فعال") : t("Use", "استفاده")}</button>} />
+            ))}
+          </div>
+          <p className="hint">{t("Stored locally as your preference. High-impact confirmation always stays in the engine's own HUD — this window has no bypass.",
+            "به‌عنوان ترجیح شما محلی ذخیره می‌شود. تأیید کار پراثر همیشه در HUD خود موتور می‌ماند — این پنجره راه دورزدن ندارد.")}</p>
+          <h2 className="section-title">{t("Boundaries", "مرزها")}</h2>
+          <div className="list">
+            <Row icon="lock" title={t("No shell, allowlisted commands only", "بدون shell، فقط فرمان‌های مجاز")}
+              detail={<span className="mono" dir="ltr">--version · --help · doctor --json [--auth] · self-check · events --jsonl · connect &lt;host&gt;</span>} />
+            <Row icon="eye" title={t("Physical takeover wins", "توقف فیزیکی برنده است")}
+              detail={t("Your keyboard and mouse pause automation; the engine releases held keys.", "صفحه‌کلید و موش شما خودکارسازی را متوقف می‌کند؛ موتور کلیدهای نگه‌داشته را رها می‌کند.")} />
+            <Row icon="shieldCheck" title={t("Secrets are redacted", "رازها پاک‌سازی می‌شوند")}
+              detail={t("Tokens and keys are stripped from output before display or export.", "توکن‌ها و کلیدها قبل از نمایش یا صدور از خروجی حذف می‌شوند.")} />
+          </div>
+        </div>
+      )}
+
+      {tab === "diagnostics" && (
+        <div>
+          <div className="btn-row">
+            <button className="btn btn-primary" disabled={!connected || busy !== null} onClick={() => void run("doctor")}>
+              {busy === "doctor" ? t("Running…", "در حال اجرا…") : t("Run doctor", "اجرای doctor")}
+            </button>
+            <button className="btn" disabled={!connected || busy !== null} onClick={() => void run("self_check")}>
+              {busy === "self_check" ? t("Running…", "در حال اجرا…") : t("Self-check", "خودآزمایی")}
+            </button>
+            <button className="btn" onClick={() => void refreshEngine()} disabled={probing}>
+              <Icon name="refresh" size={15} />{t("Re-check engine", "بررسی دوبارهٔ موتور")}
+            </button>
+            <button className="btn" onClick={exportDiagnostics}>
+              <Icon name="download" size={15} />{t("Export redacted bundle", "خروجی بستهٔ پاک‌سازی‌شده")}
+            </button>
+            {doctorAt && <span className="hint">{t("Last report", "آخرین گزارش")}: {formatDateTime(doctorAt)}</span>}
+          </div>
+          {!connected ? <EngineEmpty /> : (
+            <div className="list">
+              {facts.checks.map((check) => (
+                <Row key={check.id} icon="diagnostics"
+                  title={<span className="mono" dir="ltr">{check.id}</span>}
+                  detail={<span dir="auto">{check.detail}</span>}
+                  end={<Badge tone={checkTone(check.state)}>{checkLabel(check.state, lang)}</Badge>} />
+              ))}
+            </div>
+          )}
+          {doctor && (
+            <details className="details">
+              <summary>{t("Raw doctor report (redacted)", "گزارش خام doctor (پاک‌سازی‌شده)")}</summary>
+              <pre className="output" dir="ltr">{JSON.stringify(redactValue(doctor), null, 2)}</pre>
+            </details>
+          )}
+          <h2 className="section-title">{t("Latest runs", "آخرین اجراها")}</h2>
+          <RunList runs={history} limit={8} />
+        </div>
+      )}
+
+      {tab === "settings" && (
+        <div className="list">
+          <Row icon="globe" title={t("Language", "زبان")} detail={t("Persian is right-to-left.", "فارسی راست‌به‌چپ است.")}
+            end={<>
+              <button className={cx("btn btn-small", prefs.lang === "fa" && "btn-primary")} onClick={() => setPrefs({ lang: "fa" })}>فارسی</button>
+              <button className={cx("btn btn-small", prefs.lang === "en" && "btn-primary")} onClick={() => setPrefs({ lang: "en" })}>English</button>
+            </>} />
+          <Row icon={prefs.theme === "dark" ? "moon" : "sun"} title={t("Theme", "پوسته")}
+            end={<>
+              <button className={cx("btn btn-small", prefs.theme === "light" && "btn-primary")} onClick={() => setPrefs({ theme: "light" })}>{t("Light", "روشن")}</button>
+              <button className={cx("btn btn-small", prefs.theme === "dark" && "btn-primary")} onClick={() => setPrefs({ theme: "dark" })}>{t("Dark", "تیره")}</button>
+            </>} />
+          <Row icon="folder" title={t("Engine path", "مسیر موتور")}
+            detail={t("Leave empty to auto-detect. Only used by the desktop app.", "برای شناسایی خودکار خالی بگذارید. فقط برنامهٔ دسکتاپ استفاده می‌کند.")}
+            end={<>
+              <input className="input input-path mono" dir="ltr" value={pathDraft} onChange={(e) => setPathDraft(e.target.value)}
+                placeholder="C:\\…\\deskdive.exe" aria-label={t("Engine path", "مسیر موتور")} />
+              <button className="btn btn-small btn-primary" onClick={() => { setPrefs({ enginePath: pathDraft.trim() }); void refreshEngine(); }}>
+                {t("Save & check", "ذخیره و بررسی")}
+              </button>
+            </>} />
+          <Row icon="sparkle" title={t("Floating bar mode", "حالت نوار شناور")}
+            detail={t("“Show me” points first; “Do” acts after confirmation rules.", "«نشانم بده» اول نشان می‌دهد؛ «انجام بده» طبق قواعد تأیید عمل می‌کند.")}
+            end={<>
+              <button className={cx("btn btn-small", prefs.barMode === "show" && "btn-primary")} onClick={() => setPrefs({ barMode: "show" })}>{t("Show me", "نشانم بده")}</button>
+              <button className={cx("btn btn-small", prefs.barMode === "do" && "btn-primary")} onClick={() => setPrefs({ barMode: "do" })}>{t("Do", "انجام بده")}</button>
+            </>} />
+          <Row icon="info" title={t("First-run guide", "راهنمای راه‌اندازی اول")}
+            detail={t("Reopen the six-step setup.", "راه‌اندازی شش‌قدمی را دوباره باز کنید.")}
+            end={<button className="btn btn-small" onClick={() => setOnboardingOpen(true)}>{t("Open guide", "باز کردن راهنما")}</button>} />
+          <Row icon="trash" title={t("Local interface data", "دادهٔ محلی رابط")}
+            detail={t("Clears preferences stored by this window. Engine data is untouched.", "ترجیحات ذخیره‌شدهٔ این پنجره را پاک می‌کند. دادهٔ موتور دست نمی‌خورد.")}
+            end={<button className="btn btn-small" onClick={() => {
+              localStorage.removeItem("deskdive-desktop.gui.v2");
+              localStorage.removeItem("deskdive-desktop.gui.v1");
+              pushToast("success", t("Preferences cleared — reload to reset", "ترجیحات پاک شد — برای بازنشانی تازه‌سازی کنید"));
+            }}>{t("Clear", "پاک‌کردن")}</button>} />
+        </div>
+      )}
+
+      {tab === "about" && (
+        <div>
+          <p className="about-logo hand">{t("DeskDive", "دسک‌دایو")}</p>
+          <div className="list">
+            <Row icon="cube" title={t("Desktop GUI", "رابط دسکتاپ")} detail={<span className="mono" dir="ltr">v{GUI_VERSION}</span>} />
+            <Row icon="power" title={t("Engine", "موتور")}
+              detail={connected
+                ? <span className="mono" dir="ltr">{probe?.version ?? "—"}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
+                : t(`Not connected. Audited against engine ${AUDIT_RELEASE}.`, `وصل نیست. بر اساس موتور ${AUDIT_RELEASE} بررسی شده.`)}
+              end={<Badge tone={connected ? "success" : "warning"}>{connected ? t("Connected", "متصل") : t("Not connected", "وصل نیست")}</Badge>} />
+            <Row icon="external" title={t("Engine repository", "مخزن موتور")}
+              end={<a className="btn btn-small" href={ENGINE_REPO} target="_blank" rel="noreferrer">{t("Open", "باز کردن")}</a>} />
+            <Row icon="external" title={t("Engine docs", "مستندات موتور")}
+              end={<a className="btn btn-small" href={ENGINE_DOCS} target="_blank" rel="noreferrer">{t("Open", "باز کردن")}</a>} />
+            <Row icon="download" title={t("Updates", "به‌روزرسانی‌ها")}
+              detail={t("Manual for now: download from official releases.", "فعلاً دستی: از انتشارهای رسمی دانلود کنید.")}
+              end={<a className="btn btn-small" href={ENGINE_RELEASES} target="_blank" rel="noreferrer">{t("Releases", "انتشارها")}</a>} />
+            <Row icon="copy" title={t("Copy version info", "کپی اطلاعات نسخه")}
+              end={<button className="btn btn-small" onClick={async () => {
+                const ok = await copyText(`DeskDive Desktop v${GUI_VERSION} · engine ${probe?.version ?? "not connected"}`);
+                pushToast(ok ? "success" : "warning", ok ? t("Copied", "کپی شد") : t("Copy failed", "کپی ناموفق بود"));
+              }}>{t("Copy", "کپی")}</button>} />
+          </div>
+          <p className="hint">{t("Fonts: Aref Ruqaa, Vazirmatn and Inter, bundled locally under the SIL Open Font License.",
+            "فونت‌ها: عارف رقعه، وزیرمتن و Inter، به‌صورت محلی و با مجوز SIL Open Font بسته‌بندی شده‌اند.")}</p>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,221 @@
+//! DeskDive Desktop — Rust backend (Tauri 2).
+//!
+//! IPC contract (exact; see `src/engine/adapter.ts`):
+//! - `invoke("engine_run", { kind, configuredPath })`,
+//!   kind ∈ probe|help|doctor|doctor_auth|self_check
+//! - `invoke("engine_connect", { host, configuredPath })`,
+//!   host ∈ claude-code|codex|opencode|cursor|antigravity|github-copilot
+//! - both return `{ kind, ok, code, stdout, stderr, durationMs, timedOut }`
+//! - `invoke("start_events", {})` / `invoke("stop_events", {})`; the
+//!   backend emits `engine-event` with `{ line }` per line of
+//!   `deskdive events --jsonl` and `{ line: "", done: true, error? }` at
+//!   the end. `start_events` takes no path (per the contract), so it uses
+//!   the last `configuredPath` seen by engine_run/engine_connect, then the
+//!   `enginePath` pref, then standard discovery.
+//! - `invoke("prefs_get", {})` / `invoke("prefs_set", { prefs })` for UI
+//!   preferences (no secrets; see prefs.rs).
+//!
+//! The frontend talks through `window.__TAURI__`, so `tauri.conf.json`
+//! sets `app.withGlobalTauri = true`.
+
+pub mod engine;
+pub mod prefs;
+
+#[cfg(feature = "gui")]
+pub mod bar;
+#[cfg(feature = "gui")]
+pub mod tray;
+
+#[cfg(feature = "gui")]
+mod gui {
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Value;
+    use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+    use tauri_plugin_global_shortcut::{ShortcutState};
+
+    use crate::engine::connect::run_connect;
+    use crate::engine::discovery::resolve_engine;
+    use crate::engine::events::{EventManager, EVENTS_ARGV};
+    use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
+    use crate::engine::types::EngineRunResult;
+    use crate::{bar, prefs, tray};
+
+    /// At most two heavy engine runs at once; the event stream is separate.
+    const MAX_CONCURRENT_RUNS: usize = 2;
+
+    pub struct AppState {
+        run_semaphore: Arc<Semaphore>,
+        events: Arc<EventManager>,
+        /// Last configuredPath from the frontend, for start_events.
+        last_configured_path: Mutex<Option<String>>,
+    }
+
+    impl Default for AppState {
+        fn default() -> Self {
+            Self {
+                run_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
+                events: Arc::new(EventManager::new()),
+                last_configured_path: Mutex::new(None),
+            }
+        }
+    }
+
+    fn remember_configured(state: &AppState, configured_path: &Option<String>) {
+        if let Some(path) = configured_path {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                *state.last_configured_path.lock().unwrap() = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    fn prefs_file(app: &AppHandle) -> Result<PathBuf, String> {
+        let config_dir = app
+            .path()
+            .config_dir()
+            .map_err(|err| format!("could not resolve config dir: {err}"))?;
+        Ok(prefs::prefs_path(&config_dir))
+    }
+
+    /// Configured path for start_events: last seen from the frontend, else
+    /// the persisted `enginePath` pref, else None (standard discovery).
+    fn configured_path_for_events(app: &AppHandle, state: &AppState) -> Option<String> {
+        if let Some(path) = state.last_configured_path.lock().unwrap().clone() {
+            return Some(path);
+        }
+        let file = prefs_file(app).ok()?;
+        prefs::load_prefs(&file)
+            .get("enginePath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
+    }
+
+    #[tauri::command]
+    pub async fn engine_run(
+        kind: String,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<EngineRunResult, String> {
+        remember_configured(&state, &configured_path);
+        let semaphore = Arc::clone(&state.run_semaphore);
+        tauri::async_runtime::spawn_blocking(move || {
+            // Validate before discovery so a bad kind is reported as such
+            // even when the engine is missing.
+            if argv_for_kind(&kind).is_none() {
+                return EngineRunResult::failure(
+                    &kind,
+                    format!("ENGINE_BAD_KIND: unsupported engine command kind: {kind}"),
+                );
+            }
+            let _permit = semaphore.acquire();
+            match resolve_engine(configured_path.as_deref()) {
+                Ok(exe) => run_kind(&exe, &kind),
+                Err(message) => EngineRunResult::failure(&kind, message),
+            }
+        })
+        .await
+        .map_err(|err| format!("engine_run task failed: {err}"))
+    }
+
+    #[tauri::command]
+    pub async fn engine_connect(
+        host: String,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<EngineRunResult, String> {
+        remember_configured(&state, &configured_path);
+        let semaphore = Arc::clone(&state.run_semaphore);
+        tauri::async_runtime::spawn_blocking(move || {
+            if !crate::engine::connect::is_allowed_host(&host) {
+                return EngineRunResult::failure(
+                    format!("connect:{host}"),
+                    format!("ENGINE_BAD_HOST: unsupported connect host: {host}"),
+                );
+            }
+            let _permit = semaphore.acquire();
+            match resolve_engine(configured_path.as_deref()) {
+                Ok(exe) => run_connect(&exe, &host),
+                Err(message) => {
+                    EngineRunResult::failure(format!("connect:{host}"), message)
+                }
+            }
+        })
+        .await
+        .map_err(|err| format!("engine_connect task failed: {err}"))
+    }
+
+    #[tauri::command]
+    pub fn start_events(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+        let configured = configured_path_for_events(&app, &state);
+        let exe = resolve_engine(configured.as_deref())?;
+        let emit_app = app.clone();
+        let emit: crate::engine::events::EmitFn = Arc::new(move |payload| {
+            let _ = emit_app.emit("engine-event", payload);
+        });
+        state.events.start_shared(&exe, &EVENTS_ARGV, emit)
+    }
+
+    #[tauri::command]
+    pub fn stop_events(state: State<'_, AppState>) -> Result<(), String> {
+        state.events.stop();
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn prefs_get(app: AppHandle) -> Result<Value, String> {
+        Ok(prefs::load_prefs(&prefs_file(&app)?))
+    }
+
+    #[tauri::command]
+    pub fn prefs_set(app: AppHandle, prefs: Value) -> Result<Value, String> {
+        prefs::save_prefs(&prefs_file(&app)?, &prefs)
+    }
+
+    pub fn run() {
+        tauri::Builder::default()
+            .plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(|app, shortcut, event| {
+                        if event.state() == ShortcutState::Pressed
+                            && shortcut == &bar::toggle_shortcut()
+                        {
+                            bar::toggle_bar(app);
+                        }
+                    })
+                    .build(),
+            )
+            .manage(AppState::default())
+            .invoke_handler(tauri::generate_handler![
+                engine_run,
+                engine_connect,
+                start_events,
+                stop_events,
+                prefs_get,
+                prefs_set
+            ])
+            .setup(|app| {
+                tray::setup(app.handle())?;
+                bar::register_shortcut(app.handle());
+                Ok(())
+            })
+            .on_window_event(|window, event| {
+                // Closing the main window hides it to the tray; Quit lives
+                // in the tray menu. The bar window is unaffected.
+                if window.label() == bar::MAIN_LABEL {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            })
+            .run(tauri::generate_context!())
+            .expect("error while running DeskDive Desktop");
+    }
+}
+
+#[cfg(feature = "gui")]
+pub use gui::run;

@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Frontend build output
+dist/
+coverage/
+.vite/
+
+# Rust / Tauri build output (top-level and src-tauri/target)
+target/
+**/target/
+src-tauri/gen/
+
+# Release artifacts (source zips, installers)
+release/
+*.zip
+*.exe
+*.msi
+
+# Logs and local env
+*.log
+.env
+.env.*
+!.env.example
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
