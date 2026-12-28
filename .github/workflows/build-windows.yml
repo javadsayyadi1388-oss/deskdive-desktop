@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -44,3 +47,10 @@ jobs:
           name: deskdive-desktop-windows-installer
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+
+      - name: Publish release v0.0.1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.0.1
+          name: DeskDive Desktop v0.0.1
+          files: src-tauri/target/release/bundle/nsis/*-setup.exe
