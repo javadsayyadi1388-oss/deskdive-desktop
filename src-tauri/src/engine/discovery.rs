@@ -1,9 +1,12 @@
 //! Finding the DeskDive engine executable.
 //!
-//! Search order (plan §6.2):
-//! 1. path configured by the user in Settings,
-//! 2. beside the app executable (`deskdive.exe`, or `engine/deskdive.exe`
-//!    for a bundled layout),
+//! Search order:
+//! 1. the engine bundled with this app (Tauri sidecar beside the app
+//!    executable: `deskdive[.exe]`, `engine/deskdive[.exe]`, or on macOS
+//!    `../Resources/engine/deskdive`) — preferred so GUI and engine
+//!    versions always match,
+//! 2. path configured by the user in Settings (fallback / override when no
+//!    bundled engine is present, e.g. a dev build),
 //! 3. `%LOCALAPPDATA%\DeskDiveDesktop\engine\deskdive.exe`,
 //! 4. `PATH`.
 //!
@@ -41,12 +44,18 @@ pub fn candidate_paths(
         }
     };
 
-    if let Some(configured) = configured.map(str::trim).filter(|s| !s.is_empty()) {
-        push(PathBuf::from(configured));
-    }
     if let Some(dir) = exe_dir {
+        // Bundled sidecar first: beside the app binary on Windows/Linux and
+        // in Contents/MacOS on macOS; resources layout as a second chance.
         push(dir.join(name));
         push(dir.join("engine").join(name));
+        if let Some(parent) = dir.parent() {
+            push(parent.join("Resources").join("engine").join(name));
+            push(parent.join("Resources").join(name));
+        }
+    }
+    if let Some(configured) = configured.map(str::trim).filter(|s| !s.is_empty()) {
+        push(PathBuf::from(configured));
     }
     if let Some(local) = local_app_data {
         push(local.join("DeskDiveDesktop").join("engine").join(name));
@@ -153,9 +162,9 @@ pub fn resolve_from(
 
 /// Error text the frontend keys on: it must contain `ENGINE_NOT_FOUND`.
 pub fn not_found_message() -> String {
-    "ENGINE_NOT_FOUND: DeskDive engine executable was not found. Searched the configured \
-     path, beside the app, %LOCALAPPDATA%\\DeskDiveDesktop\\engine, and PATH. Install \
-     DeskDive or set its path in Settings."
+    "ENGINE_NOT_FOUND: DeskDive engine executable was not found. Searched the bundled \
+     engine beside the app, the configured path, %LOCALAPPDATA%\\DeskDiveDesktop\\engine, \
+     and PATH. Reinstall DeskDive Desktop or set the engine path in Settings."
         .to_string()
 }
 
@@ -207,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_order_is_configured_beside_localappdata() {
+    fn candidate_order_is_bundled_configured_localappdata() {
         let exe_dir = Path::new("/app");
         let local = Path::new("/local");
         let candidates = candidate_paths(
@@ -217,22 +226,25 @@ mod tests {
             Some(Path::new("/home/u")),
         );
         let name = engine_file_name();
-        assert_eq!(candidates[0], PathBuf::from("/custom/deskdive"));
-        assert_eq!(candidates[1], exe_dir.join(name));
-        assert_eq!(candidates[2], exe_dir.join("engine").join(name));
+        // Bundled engine wins over the configured path.
+        assert_eq!(candidates[0], exe_dir.join(name));
+        assert_eq!(candidates[1], exe_dir.join("engine").join(name));
+        assert!(candidates[2].ends_with("Resources/engine/deskdive")
+            || candidates[2].ends_with("Resources\\engine\\deskdive.exe"));
+        assert_eq!(candidates[4], PathBuf::from("/custom/deskdive"));
         assert_eq!(
-            candidates[3],
+            candidates[5],
             local.join("DeskDiveDesktop").join("engine").join(name)
         );
         // Home fallbacks are skipped when LOCALAPPDATA is known.
-        assert_eq!(candidates.len(), 4);
+        assert_eq!(candidates.len(), 6);
     }
 
     #[test]
     fn blank_configured_path_is_ignored_and_duplicates_removed() {
         let exe_dir = Path::new("/app");
         let candidates = candidate_paths(Some("   "), Some(exe_dir), None, None);
-        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates.len(), 4);
 
         let same = exe_dir.join(engine_file_name());
         let candidates = candidate_paths(

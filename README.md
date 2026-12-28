@@ -5,6 +5,13 @@ desktop agent engine — floating command bar, tray icon, global shortcut, and a
 six-section main window (Home, Live Desktop, Model & Voice, Activity,
 Connections, System), in Persian (RTL) and English (LTR), light and dark.
 
+**One installer per platform (v0.0.2):** Windows NSIS `.exe`, macOS
+(Apple Silicon + Intel) `.dmg`, Linux `.AppImage`/`.deb` — each bundles the
+official DeskDive engine (pinned v0.5.2, MIT OR Apache-2.0, SHA-256 verified
+at build time by `scripts/fetch-engine.mjs`) as a Tauri sidecar, so no
+separate engine install is needed. Engine discovery prefers the bundled
+binary; a configured path / `PATH` install is only a fallback.
+
 The GUI does not reimplement the engine and never bypasses its safety model:
 high-impact actions still pause at the engine's own local Confirm HUD, and the
 only commands the GUI can run are a small allowlist executed by the Rust
@@ -37,7 +44,7 @@ backend without a shell (see [`docs/ipc-contract.md`](docs/ipc-contract.md)).
 │                 │  std::process::Command, separate argv,     │
 │                 │  no shell, allowlist only                  │
 │                 ▼                                            │
-│  deskdive.exe (engine, installed separately from official    │
+│  deskdive[.exe] (engine, bundled as sidecar; official    │
 │  releases) — daemon, HUD, Confirm, capture, input            │
 └──────────────────────────────────────────────────────────────┘
 ```

@@ -1,1 +1,83 @@
-{"$schema":"https://schema.tauri.app/config/2","app":{"security":{"csp":null},"windows":[{"center":true,"height":800,"label":"main","minHeight":640,"minWidth":960,"resizable":true,"title":"DeskDive Desktop","url":"index.html","visible":true,"width":1280},{"alwaysOnTop":true,"decorations":false,"focus":false,"height":180,"label":"bar","resizable":false,"shadow":false,"skipTaskbar":true,"title":"DeskDive Bar","transparent":true,"url":"index.html#/bar","visible":false,"width":560}],"withGlobalTauri":true},"build":{"beforeBuildCommand":"npm run build","beforeDevCommand":"npm run dev","devUrl":"http://localhost:5173","frontendDist":"../dist"},"bundle":{"active":true,"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico"],"targets":["nsis"],"windows":{"nsis":{"installMode":"currentUser"}}},"identifier":"com.deskdive.desktop","productName":"DeskDive Desktop","version":"0.1.0"}
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "center": true,
+        "height": 800,
+        "label": "main",
+        "minHeight": 640,
+        "minWidth": 960,
+        "resizable": true,
+        "title": "DeskDive Desktop",
+        "url": "index.html",
+        "visible": true,
+        "width": 1280
+      },
+      {
+        "alwaysOnTop": true,
+        "decorations": false,
+        "focus": false,
+        "height": 180,
+        "label": "bar",
+        "resizable": false,
+        "shadow": false,
+        "skipTaskbar": true,
+        "title": "DeskDive Bar",
+        "transparent": true,
+        "url": "index.html#/bar",
+        "visible": false,
+        "width": 560
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../dist"
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "targets": [
+      "nsis",
+      "dmg",
+      "app",
+      "appimage",
+      "deb"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "externalBin": [
+      "binaries/deskdive"
+    ],
+    "resources": [
+      "engine-licenses"
+    ],
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  },
+  "identifier": "com.deskdive.desktop",
+  "productName": "DeskDive Desktop",
+  "version": "0.0.2"
+}

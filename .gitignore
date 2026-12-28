@@ -29,3 +29,10 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Bundled engine sidecar + fetched upstream licenses (staged by scripts/fetch-engine.mjs in CI)
+src-tauri/binaries/
+src-tauri/engine-licenses/LICENSE-*
+src-tauri/engine-licenses/NOTICE
+src-tauri/engine-licenses/THIRD_PARTY_LICENSES/
+src-tauri/engine-licenses/ENGINE-VERSION.txt
