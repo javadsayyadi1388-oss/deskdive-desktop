@@ -28,12 +28,12 @@ jobs:
       - name: Run frontend tests
         run: npm test
 
+      - name: Generate app icons from SVG
+        run: npx --yes @tauri-apps/cli@^2 icon src-tauri/icons/icon.svg
+
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test
-
-      - name: Generate app icons from SVG
-        run: npx --yes @tauri-apps/cli@^2 icon src-tauri/icons/icon.svg
 
       - name: Build Tauri app (NSIS installer)
         run: npx --yes @tauri-apps/cli@^2 build
