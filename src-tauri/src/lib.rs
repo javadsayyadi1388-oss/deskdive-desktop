@@ -40,6 +40,7 @@ mod gui {
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
     use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, SessionControlResult, TaskRunResult, TaskStatus};
+    use crate::engine::management::{self, CredentialRequest, ManagementResult, ProviderRequest};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
     use crate::{bar, prefs, tray};
@@ -203,6 +204,33 @@ mod gui {
     }
 
 
+
+    #[tauri::command]
+    pub async fn engine_provider_manage(
+        request: ProviderRequest,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<ManagementResult, String> {
+        remember_configured(&state, &configured_path);
+        let path = configured_path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            management::provider_manage(path.as_deref(), request)
+        }).await.map_err(|error| format!("Provider worker failed: {error}"))?
+    }
+
+    #[tauri::command]
+    pub async fn engine_credential_manage(
+        request: CredentialRequest,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<ManagementResult, String> {
+        remember_configured(&state, &configured_path);
+        let path = configured_path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            management::credential_manage(path.as_deref(), request)
+        }).await.map_err(|error| format!("Credential worker failed: {error}"))?
+    }
+
     #[tauri::command]
     pub async fn engine_session_control(action: String) -> Result<SessionControlResult, String> {
         ipc_v2::control_session(&action).await
@@ -274,6 +302,8 @@ mod gui {
                 bar_resize,
                 engine_task_run,
                 engine_task_status,
+                engine_provider_manage,
+                engine_credential_manage,
                 engine_session_control,
                 engine_daemon_control,
                 engine_task_stop,
