@@ -28,6 +28,10 @@ backend without a shell (see [`docs/ipc-contract.md`](docs/ipc-contract.md)).
 > verify the published SHA256 before installing
 > ([`docs/install-fa.md`](docs/install-fa.md)).
 
+## Typography
+
+The interface uses the locally bundled **Mikhak Variable** semi-handwritten typeface for Persian and Latin UI text. It is licensed under SIL Open Font License 1.1; see `src/assets/fonts/OFL-Mikhak.txt`. Technical command output keeps a system monospace stack for legibility.
+
 ## Architecture
 
 ```text

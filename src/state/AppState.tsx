@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   EngineError, connectHost as bridgeConnect, extractFacts, isBridge, probeEngine,
-  redact, runEngine, safeJson, startEventStream,
+  redact, redactValue, runEngine, safeJson, startEventStream,
   type ConnectHost, type EventStreamHandle,
 } from "../engine/adapter";
 import type { EngineCommandKind, EngineEvent, EngineFacts, EngineProbe, EngineRunResult, Json } from "../engine/types";
@@ -26,7 +26,7 @@ export interface RunRecord {
 
 export const PREFS_KEY = "deskdive-desktop.gui.v2";
 export const DEFAULT_PREFS: AppPrefs = {
-  theme: "light", lang: "fa", sidebarCollapsed: false, enginePath: "",
+  theme: "dark", lang: "fa", sidebarCollapsed: false, enginePath: "",
   pointer: { trail: 18, radius: 26, ripple: true, ring: true },
   onboardingDone: false, safety: "balanced", barMode: "show",
 };
@@ -156,7 +156,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       record(kind, COMMAND_LINES[kind], result);
       if (kind === "doctor" || kind === "doctor_auth") {
         const parsed = safeJson(result.stdout);
-        if (parsed) { setDoctor(parsed); setDoctorAt(new Date().toISOString()); }
+        if (parsed) { setDoctor(redactValue(parsed)); setDoctorAt(new Date().toISOString()); }
       }
       if (!result.ok) pushToast("error", t("Command failed", "فرمان ناموفق بود"), redact(result.stderr || result.stdout).slice(0, 220));
       return result;
@@ -177,7 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (doc) {
           record("doctor", COMMAND_LINES.doctor, doc);
           const parsed = safeJson(doc.stdout);
-          if (parsed) { setDoctor(parsed); setDoctorAt(new Date().toISOString()); }
+          if (parsed) { setDoctor(redactValue(parsed)); setDoctorAt(new Date().toISOString()); }
         }
       } else {
         setDoctor(null); setDoctorAt(null);

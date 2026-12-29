@@ -228,19 +228,22 @@ function buildChecks(parts: Array<{ id: string; group: HealthCheck["group"]; fac
 }
 
 export function extractFacts(doctor: Json | null): EngineFacts {
-  const daemon = fact(doctor, ["daemon", "daemon_status"]);
-  const ipc = fact(doctor, ["ipc", "ipc_status", "control_plane", "transport"]);
-  const capture = fact(doctor, ["capture", "desktop_capture", "screen_capture"]);
-  const inputInjection = fact(doctor, ["input_injection", "injection", "input_control", "input"]);
-  const inputMonitor = fact(doctor, ["input_monitoring", "monitor", "input_monitor"]);
-  const hud = fact(doctor, ["hud", "overlay"]);
-  const microphone = fact(doctor, ["microphone", "mic", "audio_input"]);
-  const recording = fact(doctor, ["recording", "recordings"]);
-  const mcp = fact(doctor, ["mcp", "mcp_server", "clients"]);
-  const models = fact(doctor, ["models", "inference", "providers"]);
-  const roles = extractRoles(doctor);
+  // Doctor output is engine-controlled text. Sanitize nested values before
+  // deriving any details that can be rendered in the UI.
+  const safeDoctor = doctor === null ? null : redactValue(doctor);
+  const daemon = fact(safeDoctor, ["daemon", "daemon_status"]);
+  const ipc = fact(safeDoctor, ["ipc", "ipc_status", "control_plane", "transport"]);
+  const capture = fact(safeDoctor, ["capture", "desktop_capture", "screen_capture"]);
+  const inputInjection = fact(safeDoctor, ["input_injection", "injection", "input_control", "input"]);
+  const inputMonitor = fact(safeDoctor, ["input_monitoring", "monitor", "input_monitor"]);
+  const hud = fact(safeDoctor, ["hud", "overlay"]);
+  const microphone = fact(safeDoctor, ["microphone", "mic", "audio_input"]);
+  const recording = fact(safeDoctor, ["recording", "recordings"]);
+  const mcp = fact(safeDoctor, ["mcp", "mcp_server", "clients"]);
+  const models = fact(safeDoctor, ["models", "inference", "providers"]);
+  const roles = extractRoles(safeDoctor);
   const checks = buildChecks([
-    { id: "engine", group: "engine", fact: normalizeStatus(traceValue(doctor, ["engine", "ready"]) ?? (doctor ? "reported" : undefined)) },
+    { id: "engine", group: "engine", fact: normalizeStatus(traceValue(safeDoctor, ["engine", "ready"]) ?? (doctor ? "reported" : undefined)) },
     { id: "daemon", group: "engine", fact: daemon },
     { id: "ipc", group: "engine", fact: ipc },
     { id: "capture", group: "desktop", fact: capture },
@@ -295,8 +298,9 @@ export function parseEventLine(line: string, index: number): EngineEvent | null 
   if (!trimmed) return null;
   const parsed = safeJson(trimmed);
   const id = `evt-${Date.now()}-${index}`;
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const obj = parsed as Record<string, unknown>;
+  const sanitized = parsed === null ? null : redactValue(parsed);
+  if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
+    const obj = sanitized as Record<string, unknown>;
     const levelRaw = String(obj.level ?? obj.severity ?? "info").toLowerCase();
     const level: EngineEvent["level"] = ["trace", "debug", "info", "warn", "warning", "error"].includes(levelRaw)
       ? (levelRaw === "warning" ? "warn" : (levelRaw as EngineEvent["level"]))
@@ -307,26 +311,27 @@ export function parseEventLine(line: string, index: number): EngineEvent | null 
       const ms = atRaw < 1e12 ? atRaw * 1000 : atRaw;
       at = new Date(ms).toISOString();
     }
-    const title = shortText(obj.event ?? obj.kind ?? obj.type ?? obj.message ?? "event", 80);
-    const detail = shortText(obj.detail ?? obj.data ?? obj.payload ?? obj.message ?? obj, 240);
+    const title = redact(shortText(obj.event ?? obj.kind ?? obj.type ?? obj.message ?? "event", 80));
+    const detail = redact(shortText(obj.detail ?? obj.data ?? obj.payload ?? obj.message ?? obj, 240));
     return {
-      id: String(obj.id ?? id),
+      id: redact(shortText(obj.id ?? id, 120)),
       at: at || new Date().toISOString(),
-      category: shortText(obj.category ?? obj.source ?? obj.module ?? obj.kind ?? "engine", 28),
+      category: redact(shortText(obj.category ?? obj.source ?? obj.module ?? obj.kind ?? "engine", 28)),
       level,
       title,
       detail,
-      raw: trimmed,
+      raw: JSON.stringify(sanitized),
     };
   }
+  const safeLine = redact(trimmed);
   return {
     id,
     at: new Date().toISOString(),
     category: "raw",
     level: "info",
-    title: trimmed.slice(0, 80),
-    detail: trimmed.slice(0, 240),
-    raw: trimmed,
+    title: safeLine.slice(0, 80),
+    detail: safeLine.slice(0, 240),
+    raw: safeLine,
   };
 }
 
@@ -346,6 +351,17 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
     const message = error instanceof Error ? error.message : String(error);
     throw new EngineError(makeError("BRIDGE_ERROR", message, "ENGINE", error));
   }
+}
+
+export function classifyProbeFailure(
+  result: Pick<EngineRunResult, "stderr" | "stdout" | "timedOut">,
+): Pick<EngineProbe, "phase" | "message"> {
+  const missing = /ENGINE_NOT_FOUND/i.test(result.stderr);
+  const phase: EnginePhase = missing ? "not-found" : "error";
+  const message = result.timedOut
+    ? "DeskDive engine probe timed out. Check that the engine is responsive and try again."
+    : result.stderr || result.stdout || "DeskDive engine probe failed.";
+  return { phase, message: redact(message).slice(0, 600) };
 }
 
 export async function probeEngine(configuredPath = ""): Promise<EngineProbe> {
@@ -371,13 +387,7 @@ export async function probeEngine(configuredPath = ""): Promise<EngineProbe> {
     return { ...base, phase: "error", message: shape.userMessage };
   }
   if (!probeResult.ok) {
-    const missing = /ENGINE_NOT_FOUND/i.test(probeResult.stderr) || probeResult.code === null;
-    const phase: EnginePhase = missing ? "not-found" : "error";
-    return {
-      ...base,
-      phase,
-      message: redact(probeResult.stderr || probeResult.stdout || "DeskDive engine was not found.").slice(0, 600),
-    };
+    return { ...base, ...classifyProbeFailure(probeResult) };
   }
   const help = await invoke<EngineRunResult>("engine_run", { kind: "help", configuredPath: configuredPath.trim() || null }).catch(() => null);
   const executableMatch = /DeskDive at ([^\r\n]+)/i.exec(probeResult.stderr + "\n" + probeResult.stdout);
@@ -435,7 +445,7 @@ export async function startEventStream(
       return;
     }
     const event = parseEventLine(data.line, counter++);
-    if (event) onEvent(event, data.line);
+    if (event) onEvent(event, event.raw);
   });
   await invoke("start_events", {});
   return {

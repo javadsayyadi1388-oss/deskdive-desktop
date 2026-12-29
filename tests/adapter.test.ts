@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONNECT_HOSTS,
+  classifyProbeFailure,
   extractFacts,
   normalizeStatus,
   parseEventLine,
@@ -216,6 +217,37 @@ describe("parseVersion", () => {
 });
 
 // ---------------------------------------------------------------------------
+// classifyProbeFailure
+// ---------------------------------------------------------------------------
+describe("classifyProbeFailure", () => {
+  it("treats the explicit engine-not-found marker as not found", () => {
+    expect(classifyProbeFailure({
+      stderr: "ENGINE_NOT_FOUND: missing executable",
+      stdout: "",
+      timedOut: false,
+    }).phase).toBe("not-found");
+  });
+
+  it("does not mistake a timed-out probe for a missing engine", () => {
+    const result = classifyProbeFailure({
+      stderr: "partial output",
+      stdout: "",
+      timedOut: true,
+    });
+    expect(result.phase).toBe("error");
+    expect(result.message).toMatch(/timed out/i);
+  });
+
+  it("treats an unexplained null exit as an engine error, not not-found", () => {
+    expect(classifyProbeFailure({
+      stderr: "terminated by signal",
+      stdout: "",
+      timedOut: false,
+    }).phase).toBe("error");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // parseHelpCommands
 // ---------------------------------------------------------------------------
 describe("parseHelpCommands", () => {
@@ -321,6 +353,29 @@ describe("parseEventLine", () => {
     expect(event?.category).toBe("input");
     expect(event?.detail).toBe("paused");
     expect(event?.id).toMatch(/^evt-\d+-5$/);
+  });
+
+  it("redacts nested secrets from JSON event details and raw payloads", () => {
+    const event = parseEventLine(JSON.stringify({
+      event: "auth_check",
+      detail: {
+        api_key: "supersecretvalue123",
+        message: "Authorization: Bearer abc123.def456",
+        safe: "local engine ready",
+      },
+    }), 8);
+    expect(event?.detail).toContain("[redacted]");
+    expect(event?.detail).toContain("local engine ready");
+    expect(event?.raw).toContain('"api_key":"[redacted]"');
+    expect(event?.raw).not.toContain("supersecretvalue123");
+    expect(event?.raw).not.toContain("abc123");
+  });
+
+  it("redacts credentials from non-JSON event lines", () => {
+    const event = parseEventLine("request failed Authorization: Bearer abc123.def456", 9);
+    expect(event?.title).toBe("request failed Authorization: Bearer [redacted]");
+    expect(event?.detail).toBe(event?.title);
+    expect(event?.raw).not.toContain("abc123");
   });
 
   it("treats non-JSON lines as raw info events", () => {
@@ -470,6 +525,23 @@ describe("extractFacts", () => {
     // One role warns and none fail, so the aggregate models check warns.
     expect(byId.models.state).toBe("warning");
     expect(byId.models.detail).toBe("3 role(s) reported");
+  });
+
+  it("redacts secret-bearing model role fields before exposing facts", () => {
+    const facts = extractFacts({
+      roles: [{
+        role: "brain",
+        provider: "local",
+        model: "private-model",
+        endpoint: "https://user:password123@example.test/api",
+        api_key: "supersecretvalue123",
+        status: "ok",
+      }],
+    });
+    expect(facts.roles[0].model).toBe("private-model");
+    expect(facts.roles[0].endpoint).toBe("https://[redacted]@example.test/api");
+    expect(JSON.stringify(facts)).not.toContain("password123");
+    expect(JSON.stringify(facts)).not.toContain("supersecretvalue123");
   });
 
   it("supports roles reported as an object map", () => {

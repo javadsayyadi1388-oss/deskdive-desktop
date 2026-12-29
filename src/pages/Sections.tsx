@@ -44,30 +44,125 @@ function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
 /* ---------------------------------- Home ---------------------------------- */
 export function Home() {
   const { t, connected, probe, history, navigate, setOnboardingOpen, prefs } = useApp();
-  const meta = head("home");
+  const safetyLabel = prefs.safety === "careful"
+    ? t("Careful", "محتاط")
+    : prefs.safety === "faster" ? t("Faster", "سریع‌تر") : t("Balanced", "متعادل");
+
   return (
-    <section className="page">
-      <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
-      <p className="home-ask hand">{t("What should DeskDive do?", "دسک‌دایو چه کار کند؟")}</p>
-      <div className="home-bar"><FloatingBar embedded /></div>
-      <div className="list">
-        <Row icon="power" title={connected ? t("Engine ready", "موتور آماده است") : t("Engine not connected", "موتور وصل نیست")}
-          detail={connected
-            ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
-            : t("Open the installed desktop app, or finish setup.", "برنامهٔ نصب‌شده را باز کنید یا راه‌اندازی را تمام کنید.")}
-          end={connected ? <Badge tone="success">{t("Ready", "آماده")}</Badge>
-            : <button className="btn btn-small btn-primary" onClick={() => setOnboardingOpen(true)}>{t("Setup guide", "راهنمای راه‌اندازی")}</button>} />
-        <Row icon="shieldCheck" title={t("Safety preset", "پیش‌تنظیم ایمنی")}
-          detail={prefs.safety === "careful" ? t("Careful — confirm more often", "محتاط — تأیید بیشتر")
-            : prefs.safety === "faster" ? t("Faster — fewer prompts, HUD still guards risky actions", "سریع‌تر — پرسش کمتر، HUD هنوز کار پرخطر را نگه می‌دارد")
-            : t("Balanced", "متعادل")}
-          end={<button className="btn btn-small" onClick={() => navigate("system", "safety")}>{t("Change", "تغییر")}</button>} />
-        <Row icon="sparkle" title={t("Floating bar", "نوار شناور")}
-          detail={t("Bottom-center bar with the state orb. Esc collapses it.", "نوار پایین صفحه با گوی حالت. با Esc جمع می‌شود.")}
-          end={<a className="btn btn-small" href="#/bar">{t("Open", "باز کردن")}</a>} />
-      </div>
-      <h2 className="section-title">{t("Recent activity", "فعالیت اخیر")}</h2>
-      <RunList runs={history} limit={5} />
+    <section className="page page-home">
+      <section className="home-hero" aria-labelledby="home-title">
+        <div className="home-hero-copy">
+          <div className="home-kicker">
+            <span className="home-kicker-dot" aria-hidden="true" />
+            {t("YOUR CREATIVE WORKSPACE", "فضای کار خلاقانهٔ تو")}
+          </div>
+          <h1 id="home-title" className="home-title hand">
+            {t("Make room for\ngreat ideas.", "برای ایده‌های بزرگ\nجا باز کن.")}
+          </h1>
+          <p className="home-subtitle">
+            {t("A calmer space to think, build and bring your next idea to life.",
+              "یک فضای آرام و زنده برای فکر کردن، ساختن و جان دادن به ایدهٔ بعدی‌ات.")}
+          </p>
+          <div className="home-hero-engine">
+            <EngineBadge />
+            {connected && probe?.version && <span className="home-engine-version mono" dir="ltr">{probe.version}</span>}
+          </div>
+        </div>
+
+        <div className={`home-orb-wrap ${connected ? "is-ready" : "is-offline"}`} aria-hidden="true">
+          <span className="home-orbit home-orbit-outer" />
+          <span className="home-orbit home-orbit-inner" />
+          <span className="home-orb-glow" />
+          <span className="home-orb"><span className="home-orb-core" /></span>
+          <span className="home-orb-spark home-orb-spark-a" />
+          <span className="home-orb-spark home-orb-spark-b" />
+          <span className="home-orb-spark home-orb-spark-c" />
+          <span className="home-orb-caption">DESKDIVE / STUDIO</span>
+        </div>
+
+        <div className="home-command">
+          <div className="home-command-heading">
+            <div>
+              <span className="home-command-eyebrow">{t("START WITH AN IDEA", "از یک ایده شروع کن")}</span>
+              <h2>{t("What are we creating today?", "امروز چی می‌سازیم؟")}</h2>
+            </div>
+            <span className="home-command-shortcut mono" dir="ltr">⌘ ↵</span>
+          </div>
+          <div className="home-bar"><FloatingBar embedded /></div>
+          <p className="home-command-hint">
+            {t("Describe an idea or open the floating bar. Task execution is not available in this IPC build yet.",
+              "ایده‌ات را بنویس یا نوار شناور را باز کن. اجرای Task هنوز در این نسخهٔ IPC فعال نیست.")}
+          </p>
+        </div>
+      </section>
+
+      <section className="home-metrics" aria-label={t("Workspace overview", "نمای کلی فضای کار")}>
+        <div className="home-metric home-metric-engine">
+          <span className="home-metric-icon"><span className={`orb ${connected ? "orb-ready" : "orb-waiting"}`} /></span>
+          <span className="home-metric-copy">
+            <small>{t("ENGINE STATUS", "وضعیت موتور")}</small>
+            <strong>{connected ? t("Connected", "متصل") : t("Not connected", "متصل نیست")}</strong>
+          </span>
+          <span className="home-metric-note">{connected ? t("Local engine", "موتور محلی") : t("Setup required", "نیازمند راه‌اندازی")}</span>
+        </div>
+        <div className="home-metric">
+          <span className="home-metric-icon"><Icon name="monitoring" size={17} /></span>
+          <span className="home-metric-copy">
+            <small>{t("RECENT RUNS", "اجراهای اخیر")}</small>
+            <strong>{history.length.toLocaleString(prefs.lang === "fa" ? "fa-IR" : "en-US")}</strong>
+          </span>
+          <span className="home-metric-note">{t("Recorded locally", "ثبت‌شده به‌صورت محلی")}</span>
+        </div>
+        <div className="home-metric">
+          <span className="home-metric-icon"><Icon name="shieldCheck" size={17} /></span>
+          <span className="home-metric-copy">
+            <small>{t("SAFETY PRESET", "پیش‌تنظیم ایمنی")}</small>
+            <strong>{safetyLabel}</strong>
+          </span>
+          <button className="home-metric-action" onClick={() => navigate("system", "safety")}>
+            {t("Adjust", "تغییر")} <Icon name="external" size={14} />
+          </button>
+        </div>
+      </section>
+
+      <section className="home-lower-grid">
+        <div className="home-panel home-quick-panel">
+          <div className="home-panel-heading">
+            <div>
+              <span className="home-panel-eyebrow">{t("YOUR CONTROL CENTER", "مرکز کنترل تو")}</span>
+              <h2>{t("Quick access", "دسترسی سریع")}</h2>
+            </div>
+            <span className="home-panel-mark"><Icon name="command" size={17} /></span>
+          </div>
+          <div className="home-quick-list">
+            <Row icon="power" title={connected ? t("Engine ready", "موتور آماده است") : t("Connect your engine", "اتصال موتور")}
+              detail={connected
+                ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
+                : t("Finish setup to connect the local engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کن.")}
+              end={connected ? <Badge tone="success">{t("Ready", "آماده")}</Badge>
+                : <button className="btn btn-small btn-primary" onClick={() => setOnboardingOpen(true)}>{t("Setup guide", "راهنما")}</button>} />
+            <Row icon="shieldCheck" title={t("Safety settings", "تنظیمات ایمنی")}
+              detail={prefs.safety === "careful" ? t("Confirm more often", "تأیید بیشتر")
+                : prefs.safety === "faster" ? t("Fewer prompts; risky actions remain guarded", "پرسش کمتر؛ کارهای پرخطر همچنان محافظت می‌شوند")
+                : t("Balanced confirmations", "تأییدهای متعادل")}
+              end={<button className="btn btn-small" onClick={() => navigate("system", "safety")}>{t("Open", "باز کردن")}</button>} />
+            <Row icon="sparkle" title={t("Floating bar", "نوار شناور")}
+              detail={t("Quick access from your desktop · Esc collapses it", "دسترسی سریع از دسکتاپ · با Esc جمع می‌شود")}
+              end={<a className="btn btn-small" href="#/bar">{t("Open", "باز کردن")}</a>} />
+          </div>
+        </div>
+
+        <div className="home-panel home-activity-panel">
+          <div className="home-panel-heading">
+            <div>
+              <span className="home-panel-eyebrow">{t("WHAT HAPPENED", "چه خبر بوده؟")}</span>
+              <h2>{t("Recent activity", "فعالیت اخیر")}</h2>
+            </div>
+            <span className="home-panel-mark"><Icon name="clock" size={17} /></span>
+          </div>
+          <RunList runs={history} limit={5} />
+        </div>
+      </section>
     </section>
   );
 }
@@ -623,8 +718,8 @@ export function System() {
                 pushToast(ok ? "success" : "warning", ok ? t("Copied", "کپی شد") : t("Copy failed", "کپی ناموفق بود"));
               }}>{t("Copy", "کپی")}</button>} />
           </div>
-          <p className="hint">{t("Fonts: Aref Ruqaa, Vazirmatn and Inter, bundled locally under the SIL Open Font License.",
-            "فونت‌ها: عارف رقعه، وزیرمتن و Inter، به‌صورت محلی و با مجوز SIL Open Font بسته‌بندی شده‌اند.")}</p>
+          <p className="hint">{t("Interface typography: Mikhak Variable, bundled locally under the SIL Open Font License. Technical output uses a system monospace stack.",
+            "فونت رابط: میخک متغیر، به‌صورت محلی و با مجوز SIL Open Font بسته‌بندی شده است. خروجی‌های فنی از فونت monospace استفاده می‌کنند.")}</p>
         </div>
       )}
     </section>
