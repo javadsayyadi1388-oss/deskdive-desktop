@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
-import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, stopEngineTask, redact, redactValue, type ConnectHost } from "../engine/adapter";
 import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
 import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
 import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
-import type { EngineCommandKind } from "../engine/types";
+import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
   const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
@@ -382,6 +382,197 @@ export function ModelsVoice() {
 }
 
 /* -------------------------------- Activity -------------------------------- */
+
+
+function SessionControls() {
+  const { t, bridge, connected, prefs, askConfirm, pushToast } = useApp();
+  const [status, setStatus] = useState<EngineTaskStatus | null>(null);
+  const [statusError, setStatusError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [daemonLogs, setDaemonLogs] = useState("");
+  const [lastAction, setLastAction] = useState("");
+
+  const refresh = async (quiet = false) => {
+    if (!bridge || !connected) {
+      setStatus(null);
+      setStatusError(t("Desktop Engine bridge is unavailable.", "پل ارتباطی موتور دسکتاپ در دسترس نیست."));
+      return;
+    }
+    try {
+      const next = await readEngineTaskStatus();
+      setStatus(next);
+      setStatusError("");
+    } catch (error) {
+      setStatus(null);
+      if (!quiet) setStatusError(redact(error instanceof Error ? error.message : String(error)).slice(0, 360));
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+    if (!bridge || !connected) return;
+    const timer = window.setInterval(() => { void refresh(true); }, 2500);
+    return () => window.clearInterval(timer);
+    // The timer is scoped to the mounted Session tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, connected]);
+
+  const daemonAction = async (action: EngineDaemonControlAction) => {
+    if (loading) return;
+    if (action === "stop") {
+      askConfirm({
+        title: t("Stop DeskDive daemon?", "Daemon دسک‌دایو متوقف شود؟"),
+        body: t("This stops the resident Engine process and can interrupt an active session. The Engine remains responsible for releasing held input safely.",
+          "این کار فرایند دائمی موتور را متوقف می‌کند و ممکن است نشست فعال را قطع کند. آزادسازی امن ورودی‌ها همچنان بر عهدهٔ موتور است."),
+        confirmLabel: t("Stop daemon", "توقف Daemon"),
+        cancelLabel: t("Cancel", "انصراف"),
+        onConfirm: () => runDaemon("stop"),
+      });
+      return;
+    }
+    await runDaemon(action);
+  };
+
+  const runDaemon = async (action: EngineDaemonControlAction) => {
+    setLoading(true);
+    setLastAction(action);
+    try {
+      const result = await controlEngineDaemon(action, prefs.enginePath);
+      if (action === "logs") setDaemonLogs(redact(result.output).slice(-6000));
+      if (result.status) setStatus(result.status);
+      if (action === "stop") setStatus(null);
+      setStatusError("");
+      pushToast("success",
+        action === "start" ? t("Daemon ready", "Daemon آماده است")
+          : action === "stop" ? t("Daemon stopped", "Daemon متوقف شد")
+          : action === "logs" ? t("Daemon logs loaded", "گزارش Daemon دریافت شد")
+          : t("Daemon reachable", "Daemon در دسترس است"),
+        t("The Engine returned a successful response.", "موتور پاسخ موفق برگرداند."));
+      if (action === "status") await refresh(true);
+    } catch (error) {
+      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
+      setStatusError(message);
+      pushToast("error", t("Daemon action failed", "عملیات Daemon ناموفق بود"), message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sessionAction = async (action: EngineSessionControlAction | "stop") => {
+    if (loading) return;
+    if (action === "reset") {
+      askConfirm({
+        title: t("Reset Engine session?", "نشست موتور بازنشانی شود؟"),
+        body: t("Reset clears the current session state. The Engine will apply its own safety and cleanup rules.",
+          "بازنشانی وضعیت نشست فعلی را پاک می‌کند. موتور قوانین ایمنی و پاک‌سازی خودش را اجرا می‌کند."),
+        confirmLabel: t("Reset session", "بازنشانی نشست"),
+        cancelLabel: t("Cancel", "انصراف"),
+        onConfirm: () => runSessionAction(action),
+      });
+      return;
+    }
+    if (action === "stop") {
+      askConfirm({
+        title: t("Stop active Engine operation?", "عملیات فعال موتور متوقف شود؟"),
+        body: t("This sends Stop to the Engine. It does not bypass its local confirmation or physical takeover rules.",
+          "این فرمان Stop را به موتور می‌فرستد و قوانین تأیید محلی یا کنترل فیزیکی آن را دور نمی‌زند."),
+        confirmLabel: t("Stop session", "توقف نشست"),
+        cancelLabel: t("Cancel", "انصراف"),
+        onConfirm: () => runSessionAction(action),
+      });
+      return;
+    }
+    await runSessionAction(action);
+  };
+
+  const runSessionAction = async (action: EngineSessionControlAction | "stop") => {
+    setLoading(true);
+    setLastAction(action);
+    try {
+      if (action === "stop") await stopEngineTask();
+      else await controlEngineSession(action);
+      await refresh(true);
+      pushToast("success", t("Session command accepted", "فرمان نشست پذیرفته شد"),
+        t("The Engine accepted the request. Its status remains authoritative.", "موتور درخواست را پذیرفت؛ وضعیت نهایی را خود موتور تعیین می‌کند."));
+    } catch (error) {
+      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
+      setStatusError(message);
+      pushToast("error", t("Session command failed", "فرمان نشست ناموفق بود"), message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sessionLabel = (state: EngineTaskStatus["state"]) => ({
+    ready: t("Ready", "آماده"),
+    listening: t("Listening", "در حال گوش‌دادن"),
+    running: t("Running", "در حال اجرا"),
+    paused: t("Paused", "مکث"),
+    editing: t("Editing", "در حال ویرایش"),
+    reviewing: t("Reviewing", "در حال بررسی"),
+    terminated: t("Terminated", "پایان‌یافته"),
+  }[state]);
+
+  const active = status && ["running", "listening", "editing", "reviewing"].includes(status.state);
+  return (
+    <div className="session-controls">
+      <div className="session-controls-head">
+        <div>
+          <strong>{t("Engine session", "نشست موتور")}</strong>
+          <p>{t("Live status and control from the pinned Engine.", "وضعیت زنده و کنترل از طریق موتور پین‌شده.")}</p>
+        </div>
+        <div className="session-controls-status">
+          {status ? <Badge tone={status.state === "running" || status.state === "listening" ? "success" : status.state === "paused" ? "warning" : "neutral"}>
+            {sessionLabel(status.state)}
+          </Badge> : <Badge tone="neutral">{t("Unavailable", "در دسترس نیست")}</Badge>}
+          <button className="btn btn-ghost btn-small" onClick={() => void refresh()} disabled={loading}>
+            {t("Refresh", "به‌روزرسانی")}
+          </button>
+        </div>
+      </div>
+      {status?.sessionId && <p className="session-controls-meta mono" dir="ltr">{status.sessionId}</p>}
+      {status?.pauseCause && <p className="note note-warning" dir="auto">
+        {t("Engine pause reason: ", "علت مکث موتور: ")}{status.pauseCause}
+      </p>}
+      {statusError && <p className="note note-error" dir="auto">{statusError}</p>}
+      <div className="btn-row session-controls-actions">
+        <button className="btn btn-primary" onClick={() => void daemonAction("start")} disabled={loading || !bridge}>
+          {t("Start daemon", "شروع Daemon")}
+        </button>
+        <button className="btn" onClick={() => void daemonAction("status")} disabled={loading || !bridge}>
+          {t("Daemon status", "وضعیت Daemon")}
+        </button>
+        <button className="btn" onClick={() => void daemonAction("logs")} disabled={loading || !bridge}>
+          {t("Daemon logs", "گزارش Daemon")}
+        </button>
+        <button className="btn btn-ghost" onClick={() => void daemonAction("stop")} disabled={loading || !bridge}>
+          {t("Stop daemon", "توقف Daemon")}
+        </button>
+      </div>
+      <div className="btn-row session-controls-actions">
+        <button className="btn" onClick={() => void sessionAction("pause")} disabled={loading || !active}>
+          {t("Pause", "مکث")}
+        </button>
+        <button className="btn" onClick={() => void sessionAction("resume")} disabled={loading || status?.state !== "paused"}>
+          {t("Resume", "ادامه")}
+        </button>
+        <button className="btn btn-ghost" onClick={() => void sessionAction("stop")} disabled={loading || !active}>
+          {t("Stop session", "توقف نشست")}
+        </button>
+        <button className="btn btn-ghost" onClick={() => void sessionAction("reset")} disabled={loading || !status}>
+          {t("Reset session", "بازنشانی نشست")}
+        </button>
+      </div>
+      {daemonLogs && (
+        <pre className="session-daemon-logs" dir="auto">{daemonLogs}</pre>
+      )}
+      {(loading || lastAction) && <span className="sr-only" aria-live="polite">
+        {loading ? t("Working…", "در حال انجام…") : t("Last action: ", "آخرین عملیات: ") + lastAction}
+      </span>}
+    </div>
+  );
+}
+
 export function Activity() {
   const { t, lang, connected, history, events, streamState, streamError, toggleStream, clearEvents, pushToast } = useApp();
   const [tab, setTab] = useTab("activity", "sessions");
@@ -404,7 +595,7 @@ export function Activity() {
         { id: "monitoring", en: "Event stream", fa: "جریان رویداد" },
         { id: "memory", en: "Memory", fa: "حافظه" },
       ]} />
-      {tab === "sessions" && <RunList runs={history} />}
+      {tab === "sessions" && <><SessionControls /><RunList runs={history} /></>}
       {tab === "monitoring" && (
         <div>
           <div className="btn-row">
