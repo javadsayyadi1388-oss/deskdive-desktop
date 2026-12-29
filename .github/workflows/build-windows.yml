@@ -64,3 +64,14 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: DeskDive Desktop ${{ github.ref_name }}
           files: src-tauri/target/release/bundle/nsis/*-setup.exe
+
+      # One-time release path for v0.0.2. This only runs on the dedicated
+      # same-repository release PR, after the full Windows build succeeds.
+      - name: Publish DeskDive Desktop v0.0.2 release
+        if: github.event_name == 'pull_request' && github.head_ref == 'release/v0.0.2' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.0.2
+          target_commitish: ${{ github.event.pull_request.base.sha }}
+          name: DeskDive Desktop v0.0.2
+          files: src-tauri/target/release/bundle/nsis/*-setup.exe
