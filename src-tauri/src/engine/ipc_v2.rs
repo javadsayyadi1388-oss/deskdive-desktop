@@ -72,6 +72,8 @@ struct CurrentReply {
 struct CurrentStatus {
     instance: Option<InstanceMetadata>,
     session: SessionStatusProjection,
+    #[serde(default)]
+    prompt_report: bool,
 }
 
 #[derive(Deserialize)]
@@ -434,6 +436,9 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
     let started = Instant::now();
     let status = ensure_daemon(&executable).await?;
     let instance = status.instance.ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
+    if !status.prompt_report {
+        return Err("The running DeskDive daemon does not advertise PromptWithReport support.".into());
+    }
     let session_id = status.session.session_id;
     let response = exchange(EngineRequest::PromptWithReport { text: &prompt, nonce: instance.nonce }, TASK_TIMEOUT).await?;
     let result: EngineResponse = rmp_serde::from_slice(&response)
