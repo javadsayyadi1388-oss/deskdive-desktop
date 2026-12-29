@@ -159,14 +159,23 @@ when it differs.
 
 ### Floating bar, tray, shortcut
 
-- [ ] Floating bar appears bottom-center, always on top, and does **not**
-      steal focus from the app you were typing in.
+- [ ] Dynamic Notch appears top-center on the selected display, always on
+      top, and does **not** steal focus at startup or during idle polling.
 - [ ] `Ctrl+Alt+G` shows/hides the bar from inside another app.
 - [ ] `Esc` hides the bar.
 - [ ] Bar collapses to the state orb when idle; orb/tray color matches state
       (ready / listening / working / waiting-for-confirm / error).
 - [ ] Tray menu has exactly: show bar, mute, open main window, quit — and
       each works.
+- [ ] With multiple displays, choose each display from the Notch selector;
+      it remains centered on the selected display after resize and restart.
+- [ ] Compact and expanded Notch both show a red **REC** indicator while the
+      Engine reports recording/protected_paused/stopping.
+- [ ] Minimize or hide the main window while recording: REC remains visible
+      in the independent Notch; stop recording and confirm the indicator clears.
+- [ ] Make recording status unavailable after a previously active state:
+      Notch shows **REC?**, not a false stopped/idle state; when Engine reports
+      idle again, REC? clears.
 - [ ] Bar over a fullscreen app/game: note behavior (visible? focus issues?).
 
 ### Engine behavior & safety gate
@@ -189,6 +198,19 @@ when it differs.
       (not silence, not a freeze) and recovers via re-check after restart.
 - [ ] Connections: connect **one** host (e.g. Claude Code or Codex) and
       verify registration inside that host; result shown matches reality.
+- [ ] Models → Providers: add, edit, test, route and remove a test provider;
+      provider endpoints with URL user-info or secret query parameters are
+      rejected with guidance to use an Engine credential.
+- [ ] Models → Credentials: store a test secret; the field clears on success
+      and failure; only names appear after refresh; remove the test credential.
+- [ ] Credential and provider responses redact keys in camelCase, snake_case
+      and kebab-case, plus URL user-info and secret query values.
+- [ ] Activity → History: load a long range, search by state, session,
+      generation, turn and action; page forward/back; filtering resets the page
+      and empty matches show a no-results state.
+- [ ] Activity → Recording: controls stay disabled until Engine reports a
+      known state; start/stop both require confirmation and the status follows
+      Engine responses (not optimistic UI state).
 - [ ] Diagnostics/log export contains **no** tokens, keys, or passwords
       (search the exported file for `sk-`, `Bearer`, `api_key`).
 
