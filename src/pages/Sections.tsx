@@ -57,6 +57,30 @@ export function Home() {
   const [resultText, setResultText] = useState("");
   const busyRef = useRef(false);
 
+  // Keep the Home session indicator synchronized while PromptWithReport is pending.
+  // Only Engine-reported states are shown; a transient status read leaves the last
+  // known state intact instead of inventing progress.
+  useEffect(() => {
+    if (!busy || !connected) return;
+    let disposed = false;
+    const pollSession = async () => {
+      try {
+        const status = await readEngineTaskStatus();
+        if (disposed) return;
+        setSessionId(status.sessionId);
+        if (status.state !== "ready") setSessionStatus(status);
+      } catch {
+        // The task response or the next poll will surface an actionable error.
+      }
+    };
+    void pollSession();
+    const interval = window.setInterval(() => { void pollSession(); }, 1200);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+    };
+  }, [busy, connected]);
+
   const openNotch = () => {
     void openDynamicNotch().catch((error) =>
       pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
