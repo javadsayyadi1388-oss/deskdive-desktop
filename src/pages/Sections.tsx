@@ -673,7 +673,7 @@ const ENGINE_COMMANDS: Array<{ kind: EngineCommandKind; en: string; fa: string }
 ];
 
 export function Connect() {
-  const { t, connected, connect, askConfirm, runKind, history } = useApp();
+  const { t, connected, connect, disconnect, askConfirm, runKind, history } = useApp();
   const [tab, setTab] = useTab("connect", "hosts");
   const [busy, setBusy] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
@@ -686,6 +686,16 @@ export function Connect() {
         `این کار «deskdive connect ${host}» را در موتور اجرا می‌کند و دسک‌دایو را به‌عنوان سرور MCP برای ${HOST_LABELS[host][0]} ثبت می‌کند. از تنظیمات MCP همان برنامه قابل برگشت است.`),
       confirmLabel: t("Connect", "وصل کن"), cancelLabel: t("Cancel", "لغو"),
       onConfirm: async () => { setBusy(host); await connect(host); setBusy(null); },
+    });
+  };
+
+  const askDisconnect = (host: ConnectHost) => {
+    askConfirm({
+      title: t(`Disconnect ${HOST_LABELS[host][0]}?`, `اتصال ${HOST_LABELS[host][0]} قطع شود؟`),
+      body: t(`This runs "deskdive disconnect ${host}" in the Engine and removes DeskDive's MCP registration for this host. It does not uninstall or modify the host application itself.`,
+        `این کار فرمان «deskdive disconnect ${host}» را در موتور اجرا می‌کند و ثبت MCP دسک‌دایو را برای این میزبان برمی‌دارد؛ خود برنامهٔ میزبان حذف یا دست‌کاری نمی‌شود.`),
+      confirmLabel: t("Disconnect", "قطع اتصال"), cancelLabel: t("Cancel", "لغو"),
+      onConfirm: async () => { setBusy(host); await disconnect(host); setBusy(null); },
     });
   };
 
@@ -702,14 +712,20 @@ export function Connect() {
             "موتور وصل نیست — اتصال میزبان به برنامهٔ دسکتاپ نصب‌شده با موتور سالم نیاز دارد.")}</p>}
           <div className="list">
             {CONNECT_HOSTS.map((host) => {
-              const last = history.find((r) => r.kind === `connect:${host}`);
+              const last = history.find((r) => r.kind === `connect:${host}` || r.kind === `disconnect:${host}`);
+              const lastWasDisconnect = last?.kind.startsWith("disconnect:");
               return (
                 <Row key={host} icon="integrations" title={HOST_LABELS[host][0]}
-                  detail={<span className="mono" dir="ltr">deskdive connect {host}</span>}
+                  detail={<span className="mono" dir="ltr">deskdive connect / disconnect {host}</span>}
                   end={<>
-                    {last && <Badge tone={last.ok ? "success" : "error"}>{last.ok ? t("Connected", "متصل") : t("Last attempt failed", "تلاش آخر ناموفق")}</Badge>}
+                    {last && <Badge tone={last.ok ? "success" : "error"}>{last.ok
+                      ? lastWasDisconnect ? t("Last action: disconnected", "آخرین عملیات: قطع اتصال") : t("Last action: connected", "آخرین عملیات: اتصال")
+                      : t("Last action failed", "آخرین عملیات ناموفق")}</Badge>}
                     <button className="btn btn-small" disabled={!connected || busy === host} onClick={() => askConnect(host)}>
-                      {busy === host ? t("Connecting…", "در حال اتصال…") : t("Connect", "وصل کن")}
+                      {busy === host ? t("Connecting…", "در حال انجام…") : t("Connect", "وصل کن")}
+                    </button>
+                    <button className="btn btn-small btn-ghost" disabled={!connected || busy === host} onClick={() => askDisconnect(host)}>
+                      {busy === host ? t("Working…", "در حال انجام…") : t("Disconnect", "قطع اتصال")}
                     </button>
                   </>} />
               );
