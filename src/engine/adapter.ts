@@ -495,7 +495,7 @@ export async function manageEngineMemory(
   request: MemoryRequest,
   configuredPath = "",
 ): Promise<MemoryResult> {
-  if (request.action === "add" && (!request.entry?.trim() || request.entry.length > 1500 || request.entry.includes("\\0"))) {
+  if (request.action === "add" && (!request.entry?.trim() || request.entry.length > 1500 || request.entry.includes("\0"))) {
     throw new EngineError(makeError("INVALID_MEMORY_ENTRY", "Memory entries must contain 1–1500 characters and no NUL bytes.", "VALIDATION"));
   }
   if (request.action === "forget" && (request.index == null || request.profile == null || request.revision == null)) {
