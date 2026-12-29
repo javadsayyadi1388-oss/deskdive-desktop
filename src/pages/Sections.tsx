@@ -718,8 +718,8 @@ export function System() {
                 pushToast(ok ? "success" : "warning", ok ? t("Copied", "کپی شد") : t("Copy failed", "کپی ناموفق بود"));
               }}>{t("Copy", "کپی")}</button>} />
           </div>
-          <p className="hint">{t("Fonts: Aref Ruqaa, Vazirmatn and Inter, bundled locally under the SIL Open Font License.",
-            "فونت‌ها: عارف رقعه، وزیرمتن و Inter، به‌صورت محلی و با مجوز SIL Open Font بسته‌بندی شده‌اند.")}</p>
+          <p className="hint">{t("Interface typography: Mikhak Variable, bundled locally under the SIL Open Font License. Technical output uses a system monospace stack.",
+            "فونت رابط: میخک متغیر، به‌صورت محلی و با مجوز SIL Open Font بسته‌بندی شده است. خروجی‌های فنی از فونت monospace استفاده می‌کنند.")}</p>
         </div>
       )}
     </section>
