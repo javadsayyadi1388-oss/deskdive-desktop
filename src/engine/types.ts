@@ -124,3 +124,11 @@ export interface EngineTaskStatus {
   state: EngineSessionState;
   pauseCause: string | null;
 }
+
+export type EngineSessionControlAction = "pause" | "resume" | "reset";
+
+export interface EngineSessionControlResult {
+  action: EngineSessionControlAction;
+  accepted: boolean;
+  resetOutcome: Json | null;
+}
