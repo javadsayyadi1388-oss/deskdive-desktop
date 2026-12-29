@@ -36,7 +36,7 @@ mod gui {
     use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
     use tauri_plugin_global_shortcut::{ShortcutState};
 
-    use crate::engine::connect::run_connect;
+    use crate::engine::connect::{run_connect, run_disconnect};
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
     use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, SessionControlResult, TaskRunResult, TaskStatus};
@@ -152,6 +152,32 @@ mod gui {
         .await
         .map_err(|err| format!("engine_connect task failed: {err}"))
     }
+ 
+    #[tauri::command]
+    pub async fn engine_disconnect(
+        host: String,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<EngineRunResult, String> {
+        remember_configured(&state, &configured_path);
+        let semaphore = Arc::clone(&state.run_semaphore);
+        tauri::async_runtime::spawn_blocking(move || {
+            if !crate::engine::connect::is_allowed_host(&host) {
+                return EngineRunResult::failure(
+                    format!("disconnect:{host}"),
+                    format!("ENGINE_BAD_HOST: unsupported disconnect host: {host}"),
+                );
+            }
+            let _permit = semaphore.acquire();
+            match resolve_engine(configured_path.as_deref()) {
+                Ok(exe) => run_disconnect(&exe, &host),
+                Err(message) => EngineRunResult::failure(format!("disconnect:{host}"), message),
+            }
+        })
+        .await
+        .map_err(|err| format!("engine_disconnect task failed: {err}"))
+    }
+
 
 
     #[derive(Debug, Clone, Serialize)]
@@ -324,6 +350,7 @@ mod gui {
             .invoke_handler(tauri::generate_handler![
                 engine_run,
                 engine_connect,
+                engine_disconnect,
                 bar_resize,
                 engine_task_run,
                 engine_task_status,
