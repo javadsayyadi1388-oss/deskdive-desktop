@@ -32,7 +32,7 @@ struct WireRequest<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum EngineRequest<'a> {
-    ReadSessionEvents { after: u64 },
+    ReadSessionEvents { after: String },
     Status,
     StatusCurrent,
     Shell,
@@ -452,5 +452,158 @@ pub async fn stop() -> Result<(), String> {
         EngineResponse::Error { code, message } => Err(format!("DeskDive could not stop the operation ({code}): {message}")),
         EngineResponse::Busy { owner } => Err(format!("DeskDive is busy (owner: {owner})")),
         _ => Err("DeskDive returned an unexpected stop response.".into()),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    struct ExpectedWire<'a> {
+        protocol_version: u32,
+        request: ExpectedRequest<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jpeg_bin_v1: Option<Uuid>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum ExpectedRequest<'a> {
+        ReadSessionEvents { after: String },
+        Status,
+        StatusCurrent,
+        Shell,
+        StopBound,
+        Prompt { text: String },
+        PromptWithReport { text: &'a str, nonce: Uuid },
+        Observe,
+        ObserveRoi,
+        ObserveSince,
+        Submit,
+        SubmitCapabilities,
+        SubmitWithOptions,
+        Pause,
+        Resume,
+        Stop,
+        ResetSession,
+        UpdateSettings,
+        ReplayHistory,
+        MemoryRead,
+        MemoryAppend,
+        MemoryForget,
+        MemoryReload,
+        RecordStart,
+        RecordStop,
+        RecordStatus,
+        Shutdown,
+        External,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum ExpectedOutcome {
+        Completed,
+        Planned,
+        AppliedUnverified,
+        Cancelled,
+        Failed,
+        Stopped,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum ExpectedResponse {
+        SessionEvents,
+        Status,
+        Shell,
+        Accepted,
+        CommandOutcome,
+        PromptReport {
+            outcome: ExpectedOutcome,
+            failure: Option<serde_json::Value>,
+            text: Option<String>,
+        },
+        Submitted,
+        SubmitCapabilities,
+        SubmittedWithOptions,
+        Planned,
+        Busy { owner: serde_json::Value },
+        Observation,
+        ObservationUnchanged,
+        Settings,
+        Reset,
+        Memory,
+        Recording,
+        Error { code: String, message: String },
+        External,
+    }
+
+    #[test]
+    fn request_enum_ordinals_match_pinned_engine_v052() {
+        let nonce = Uuid::parse_str("9c8b7b2b-6e9a-4f3d-bec3-fb2cb82086f7").unwrap();
+        let requests = [
+            (
+                rmp_serde::to_vec_named(&WireRequest {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: EngineRequest::StatusCurrent,
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+                rmp_serde::to_vec_named(&ExpectedWire {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: ExpectedRequest::StatusCurrent,
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+            ),
+            (
+                rmp_serde::to_vec_named(&WireRequest {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: EngineRequest::PromptWithReport { text: "hello", nonce },
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+                rmp_serde::to_vec_named(&ExpectedWire {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: ExpectedRequest::PromptWithReport { text: "hello", nonce },
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+            ),
+            (
+                rmp_serde::to_vec_named(&WireRequest {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: EngineRequest::Stop,
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+                rmp_serde::to_vec_named(&ExpectedWire {
+                    protocol_version: IPC_PROTOCOL_VERSION,
+                    request: ExpectedRequest::Stop,
+                    jpeg_bin_v1: None,
+                }).unwrap(),
+            ),
+        ];
+        for (actual, expected) in requests {
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn response_enum_ordinals_match_pinned_engine_v052() {
+        let bytes = rmp_serde::to_vec_named(&ExpectedResponse::PromptReport {
+            outcome: ExpectedOutcome::Completed,
+            failure: None,
+            text: Some("done".into()),
+        }).unwrap();
+        let response: EngineResponse = rmp_serde::from_slice(&bytes).unwrap();
+        assert!(matches!(
+            response,
+            EngineResponse::PromptReport { outcome: CommandOutcome::Completed, .. }
+        ));
+
+        let accepted = rmp_serde::to_vec_named(&ExpectedResponse::Accepted).unwrap();
+        assert!(matches!(
+            rmp_serde::from_slice::<EngineResponse>(&accepted).unwrap(),
+            EngineResponse::Accepted
+        ));
     }
 }
