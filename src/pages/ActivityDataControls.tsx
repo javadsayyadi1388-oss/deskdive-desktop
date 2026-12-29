@@ -128,7 +128,7 @@ export function ActivityDataControls() {
   const historyRangeStart = filteredHistory.length ? visibleHistoryPage * HISTORY_PAGE_SIZE + 1 : 0;
   const historyRangeEnd = Math.min((visibleHistoryPage + 1) * HISTORY_PAGE_SIZE, filteredHistory.length);
   const [recording, setRecording] = useState<UnknownRecord | null>(null);
-  const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingActive, setRecordingActive] = useState<boolean | null>(null);
   const [error, setError] = useState("");
 
   const getRecordingStatus = async (quiet = false) => {
@@ -138,7 +138,7 @@ export function ActivityDataControls() {
       const data = recordingStatusRecord(result.data);
       const active = reportedRecordingActive(result.data);
       setRecording(data);
-      if (active !== null) setRecordingActive(active);
+      setRecordingActive(active);
       setError("");
     } catch (reason) {
       if (!quiet) setError(redact(reason instanceof Error ? reason.message : String(reason)).slice(0, 600));
@@ -208,7 +208,16 @@ export function ActivityDataControls() {
     } finally { setLoading(false); }
   };
 
-  const activeText = recordingActive ? t("Recording active", "ضبط فعال است") : t("Not reported as recording", "موتور فعال‌بودن ضبط را گزارش نمی‌کند");
+  const activeText = recordingActive === true
+    ? t("Recording active", "ضبط فعال است")
+    : recordingActive === false
+      ? t("Recording idle", "ضبط غیرفعال است")
+      : t("Recording status unavailable", "وضعیت ضبط در دسترس نیست");
+  const recordingIndicatorClass = recordingActive === true
+    ? "recording-indicator is-active"
+    : recordingActive === null
+      ? "recording-indicator is-unknown"
+      : "recording-indicator";
   if (!bridge || !connected) {
     return <div className="activity-data-unavailable"><Icon name="lock" size={18}/><strong>{t("Engine unavailable", "موتور در دسترس نیست")}</strong><p>{t("Connect the Engine to read History, Usage or Recording state.", "برای مشاهده تاریخچه، مصرف یا وضعیت ضبط، موتور را متصل کنید.")}</p></div>;
   }
@@ -217,7 +226,7 @@ export function ActivityDataControls() {
     <section className="activity-data-card">
       <header className="activity-data-header">
         <div><strong>{t("Engine activity data", "داده‌های فعالیت موتور")}</strong><p>{t("History and usage are read from the local Engine ledger. Recording remains under Engine policy.", "تاریخچه و مصرف از دفتر ثبت محلی موتور خوانده می‌شوند؛ ضبط تحت سیاست خود موتور است.")}</p></div>
-        <span className={recordingActive ? "recording-indicator is-active" : "recording-indicator"}><i/>{activeText}</span>
+        <span className={recordingIndicatorClass}><i/>{activeText}</span>
       </header>
       <div className="activity-data-tabs">
         {(["history", "usage", "recording"] as ActivityTab[]).map((id) => (
@@ -245,9 +254,13 @@ export function ActivityDataControls() {
       ) : (
         <div className="recording-actions">
           <button className="btn btn-small" disabled={loading} onClick={() => void getRecordingStatus()}><Icon name="refresh" size={14}/>{t("Refresh status", "تازه‌سازی وضعیت")}</button>
-          {!recordingActive
-            ? <button className="btn btn-small btn-primary" disabled={loading} onClick={startRecording}><Icon name="mic" size={13}/>{t("Start recording", "شروع ضبط")}</button>
-            : <button className="btn btn-small btn-danger" disabled={loading} onClick={stopRecording}><Icon name="stop" size={13}/>{t("Stop recording", "توقف ضبط")}</button>}
+          {recordingActive === false ? (
+            <button className="btn btn-small btn-primary" disabled={loading} onClick={startRecording}><Icon name="mic" size={13}/>{t("Start recording", "شروع ضبط")}</button>
+          ) : recordingActive === true ? (
+            <button className="btn btn-small btn-danger" disabled={loading} onClick={stopRecording}><Icon name="stop" size={13}/>{t("Stop recording", "توقف ضبط")}</button>
+          ) : (
+            <span className="recording-status-warning">{t("Refresh until the Engine reports idle or recording before changing its state.", "تا زمانی که موتور وضعیت idle یا recording را گزارش نکرده، امکان تغییر وضعیت ضبط فعال نمی‌شود.")}</span>
+          )}
         </div>
       )}
 
@@ -374,7 +387,7 @@ export function ActivityDataControls() {
 
       {tab === "recording" && (
         <div className="activity-recording-status">
-          <span className={recordingActive ? "recording-indicator is-active" : "recording-indicator"}><i/>{activeText}</span>
+          <span className={recordingIndicatorClass}><i/>{activeText}</span>
           {recording
             ? <pre className="activity-recording-json" dir="auto">{safeJson(recording)}</pre>
             : <p className="activity-data-empty">{t("The Engine has not returned recording status yet.", "موتور هنوز وضعیت ضبط را برنگردانده است.")}</p>}
