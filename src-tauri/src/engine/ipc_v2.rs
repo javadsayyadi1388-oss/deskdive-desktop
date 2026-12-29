@@ -58,9 +58,9 @@ enum EngineRequest<'a> {
     ResetSession,
     UpdateSettings,
     ReplayHistory,
-    MemoryRead { profile: Option<Value> },
-    MemoryAppend { profile: Option<Value>, entry: String },
-    MemoryForget { profile: Option<Value>, revision: Option<Value>, index: usize },
+    MemoryRead { profile: Option<String> },
+    MemoryAppend { profile: Option<String>, entry: String },
+    MemoryForget { profile: Option<String>, revision: Option<u64>, index: usize },
     MemoryReload,
     RecordStart,
     RecordStop,
@@ -247,8 +247,8 @@ pub struct TaskStatus {
 pub struct MemoryActionRequest {
     pub action: String,
     pub entry: Option<String>,
-    pub profile: Option<Value>,
-    pub revision: Option<Value>,
+    pub profile: Option<String>,
+    pub revision: Option<u64>,
     pub index: Option<usize>,
 }
 
@@ -256,8 +256,8 @@ pub struct MemoryActionRequest {
 #[serde(rename_all = "camelCase")]
 pub struct MemoryActionResult {
     pub action: String,
-    pub profile: Value,
-    pub revision: Value,
+    pub profile: String,
+    pub revision: u64,
     pub entries: Vec<String>,
     pub duration_ms: u64,
 }
@@ -704,9 +704,9 @@ mod tests {
         ResetSession,
         UpdateSettings,
         ReplayHistory,
-        MemoryRead { profile: Option<Value> },
-        MemoryAppend { profile: Option<Value>, entry: String },
-        MemoryForget { profile: Option<Value>, revision: Option<Value>, index: usize },
+        MemoryRead { profile: Option<String> },
+        MemoryAppend { profile: Option<String>, entry: String },
+        MemoryForget { profile: Option<String>, revision: Option<u64>, index: usize },
         MemoryReload,
         RecordStart,
         RecordStop,
