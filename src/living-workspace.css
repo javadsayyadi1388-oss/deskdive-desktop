@@ -2457,3 +2457,68 @@ html.deskdive-notch-window body {
   .command-palette-scrim { padding: 7vh 10px 12px; }
   .command-palette-footer > span:last-child { width: 100%; }
 }
+
+
+/* Bounded, searchable Engine history */
+.activity-history-tools {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 4px;
+}
+.activity-history-tools label {
+  display: grid;
+  min-width: min(320px, 100%);
+  flex: 1;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+}
+.activity-history-tools input {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  outline: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.activity-history-tools input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  outline-offset: 1px;
+}
+.activity-history-tools input::placeholder { color: var(--muted); opacity: .8; }
+.activity-history-tools > small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.activity-history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 6px;
+}
+.activity-history-pagination > span {
+  min-width: 92px;
+  color: var(--muted);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+}
+.activity-history-pagination button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+@media (max-width: 620px) {
+  .activity-history-tools { align-items: stretch; flex-direction: column; }
+  .activity-history-tools label { min-width: 0; }
+}
