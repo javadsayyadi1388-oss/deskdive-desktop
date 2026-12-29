@@ -14,7 +14,8 @@ use super::{discovery::resolve_engine, runner::{run_argv, run_kind}};
 const IPC_PROTOCOL_VERSION: u32 = 2;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
-const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
+const TASK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(15);
 const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -311,7 +312,7 @@ mod windows_transport {
         }
     }
 
-    pub(super) async fn exchange(request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
+    pub(super) async fn exchange(request: EngineRequest<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
         let wire = WireRequest { protocol_version: IPC_PROTOCOL_VERSION, request, jpeg_bin_v1: None };
         let payload = rmp_serde::to_vec_named(&wire).map_err(|error| format!("IPC encode failed: {error}"))?;
         if payload.len() > MAX_REQUEST_BYTES {
@@ -332,24 +333,24 @@ mod windows_transport {
             pipe.read_exact(&mut response).await?;
             Ok::<Vec<u8>, io::Error>(response)
         };
-        tokio::time::timeout(EXCHANGE_TIMEOUT, io).await
+        tokio::time::timeout(timeout, io).await
             .map_err(|_| "DeskDive IPC request timed out".to_string())?
             .map_err(|error| format!("DeskDive IPC exchange failed: {error}"))
     }
 }
 
 #[cfg(windows)]
-async fn exchange(request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
-    windows_transport::exchange(request).await
+async fn exchange(request: EngineRequest<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
+    windows_transport::exchange(request, timeout).await
 }
 
 #[cfg(not(windows))]
-async fn exchange(_request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
+async fn exchange(_request: EngineRequest<'_>, _timeout: Duration) -> Result<Vec<u8>, String> {
     Err("Engine IPC v2 Desktop bridge is currently implemented for Windows only".into())
 }
 
 async fn read_status() -> Result<CurrentStatus, String> {
-    let bytes = exchange(EngineRequest::StatusCurrent).await?;
+    let bytes = exchange(EngineRequest::StatusCurrent, STATUS_TIMEOUT).await?;
     // StatusCurrent is the special CurrentReply struct shape, not the
     // ordinary IpcResponse::Status enum variant.
     let reply: CurrentReply = rmp_serde::from_slice(&bytes)
@@ -411,7 +412,7 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
     let status = ensure_daemon(&executable).await?;
     let instance = status.instance.ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
     let session_id = status.session.session_id;
-    let response = exchange(EngineRequest::PromptWithReport { text: &prompt, nonce: instance.nonce }).await?;
+    let response = exchange(EngineRequest::PromptWithReport { text: &prompt, nonce: instance.nonce }, TASK_TIMEOUT).await?;
     let result: EngineResponse = rmp_serde::from_slice(&response)
         .map_err(|error| format!("Invalid DeskDive task response: {error}"))?;
 
@@ -445,7 +446,7 @@ pub async fn status() -> Result<TaskStatus, String> {
 /// Stop the current Engine-owned session operation. The Engine retains control
 /// over approval, physical takeover and resource release semantics.
 pub async fn stop() -> Result<(), String> {
-    let response = exchange(EngineRequest::Stop).await?;
+    let response = exchange(EngineRequest::Stop, STATUS_TIMEOUT).await?;
     match rmp_serde::from_slice::<EngineResponse>(&response)
         .map_err(|error| format!("Invalid DeskDive stop response: {error}"))? {
         EngineResponse::Accepted => Ok(()),
