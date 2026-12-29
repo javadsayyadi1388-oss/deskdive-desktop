@@ -88,6 +88,69 @@ pub(crate) mod gui {
         *state.last_configured_path.lock().unwrap() = next;
     }
 
+    fn reported_recording_active(value: &Value) -> Option<bool> {
+        let status = value
+            .get("recording")
+            .or_else(|| value.get("status"))
+            .unwrap_or(value);
+        if let Some(active) = status.get("active").and_then(Value::as_bool) {
+            return Some(active);
+        }
+        if let Some(active) = status.get("recording").and_then(Value::as_bool) {
+            return Some(active);
+        }
+        match status.get("state").and_then(Value::as_str)? {
+            "recording" | "protected_paused" | "stopping" => Some(true),
+            "idle" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Keep a native recording signal alive even when the main window is hidden.
+    /// The Dynamic Notch receives only the Engine-reported active/inactive state.
+    fn start_recording_monitor(app: AppHandle) {
+        let _ = std::thread::Builder::new()
+            .name("deskdive-recording-indicator".into())
+            .spawn(move || {
+                let mut last_known_active: Option<bool> = None;
+                loop {
+                    let report = {
+                        let state = app.state::<AppState>();
+                        let configured = configured_path_for_events(&app, &state);
+                        let semaphore = Arc::clone(&state.run_semaphore);
+                        drop(state);
+                        let _permit = semaphore.acquire();
+                        management::recording_control(
+                            configured.as_deref(),
+                            RecordingRequest { action: "status".into() },
+                        )
+                        .ok()
+                        .and_then(|result| result.data.as_ref().and_then(reported_recording_active))
+                    };
+
+                    if let Some(active) = report {
+                        last_known_active = Some(active);
+                        let _ = app.emit_to(
+                            bar::BAR_LABEL,
+                            "engine-recording-state",
+                            serde_json::json!({ "active": active }),
+                        );
+                    } else if last_known_active == Some(true) {
+                        // Do not falsely claim recording stopped when status becomes
+                        // unavailable; retain a visible "REC?" state in the Notch.
+                        last_known_active = None;
+                        let _ = app.emit_to(
+                            bar::BAR_LABEL,
+                            "engine-recording-state",
+                            serde_json::json!({ "active": null }),
+                        );
+                    }
+
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            });
+    }
+
     fn prefs_file(app: &AppHandle) -> Result<PathBuf, String> {
         let config_dir = app
             .path()
@@ -445,6 +508,35 @@ pub(crate) mod gui {
         prefs::save_prefs(&prefs_file(&app)?, &prefs)
     }
 
+    #[cfg(test)]
+    mod recording_monitor_tests {
+        use super::reported_recording_active;
+        use serde_json::json;
+
+        #[test]
+        fn recognizes_all_engine_active_recording_states() {
+            for state in ["recording", "protected_paused", "stopping"] {
+                assert_eq!(
+                    reported_recording_active(&json!({ "recording": { "state": state } })),
+                    Some(true)
+                );
+            }
+        }
+
+        #[test]
+        fn recognizes_idle_and_preserves_unknown_as_unknown() {
+            assert_eq!(
+                reported_recording_active(&json!({ "recording": { "state": "idle" } })),
+                Some(false)
+            );
+            assert_eq!(
+                reported_recording_active(&json!({ "recording": { "state": "unavailable" } })),
+                None
+            );
+            assert_eq!(reported_recording_active(&json!({})), None);
+        }
+    }
+
     pub fn run() {
         tauri::Builder::default()
             .plugin(
@@ -495,6 +587,7 @@ pub(crate) mod gui {
                     .filter(|key| bar::move_to_monitor(app.handle(), key).is_ok());
                 *app.state::<AppState>().selected_monitor_key.lock().unwrap() = selected.clone();
                 bar::show_bar_idle(app.handle(), selected.as_deref());
+                start_recording_monitor(app.handle().clone());
                 Ok(())
             })
             .on_window_event(|window, event| {
