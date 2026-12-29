@@ -2,6 +2,7 @@ import { Icon } from "../icons";
 import { ROUTES, ROUTE_META, type Route } from "../routes";
 import { useApp } from "../state/AppState";
 import { Badge, cx } from "./ui";
+import { openDynamicNotch } from "../engine/adapter";
 
 export function EngineBadge() {
   const { t, connected, probing, probe } = useApp();
@@ -12,7 +13,7 @@ export function EngineBadge() {
 
 /** Horizontal workspace navigation; the fixed vertical sidebar is no longer used. */
 export function WorkspaceDock() {
-  const { t, route, navigate } = useApp();
+  const { t, route, navigate, pushToast } = useApp();
   const items: Route[] = [...ROUTES];
   return (
     <nav className="workspace-dock" aria-label={t("Workspace navigation", "ناوبری فضای کاری")}>
@@ -30,11 +31,14 @@ export function WorkspaceDock() {
         );
       })}
       <span className="workspace-dock-separator" />
-      <a className="workspace-dock-item workspace-dock-notch" href="#/bar"
-        title={t("Dynamic Notch", "نوار هوشمند")}>
+      <button className="workspace-dock-item workspace-dock-notch"
+        title={t("Open independent Dynamic Notch", "بازکردن نوار هوشمند مستقل")}
+        onClick={() => void openDynamicNotch().catch((error) =>
+          pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
+            error instanceof Error ? error.message : String(error)))}>
         <Icon name="command" size={19}/>
         <span>{t("Notch", "نوار")}</span>
-      </a>
+      </button>
     </nav>
   );
 }
