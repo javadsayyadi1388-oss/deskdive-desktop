@@ -382,7 +382,7 @@ mod tests {
         assert!(valid_microphone_id(r"\\?\SWD#MMDEVAPI#{device-guid}"));
         assert!(!valid_microphone_id(""));
         assert!(!valid_microphone_id("  "));
-        assert!(!valid_microphone_id("device\\n--help"));
+        assert!(!valid_microphone_id("device\n--help"));
         assert!(!valid_microphone_id(&"x".repeat(1_025)));
     }
 
