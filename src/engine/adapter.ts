@@ -7,6 +7,7 @@ import type {
   EnginePhase,
   EngineProbe,
   EngineRunResult,
+  EngineTaskResult,
   HealthCheck,
   Json,
 } from "./types";
@@ -410,6 +411,26 @@ export async function runEngine(
     kind,
     configuredPath: configuredPath.trim() || null,
   });
+}
+
+/** Submit one real task through the authenticated Engine IPC v2 bridge. */
+export async function runEngineTask(prompt: string, configuredPath = ""): Promise<EngineTaskResult> {
+  const cleanPrompt = prompt.trim();
+  if (!cleanPrompt) {
+    throw new EngineError(makeError("EMPTY_TASK", "Enter a task before sending it.", "VALIDATION"));
+  }
+  if (cleanPrompt.length > 256 * 1024 || cleanPrompt.includes("\\0")) {
+    throw new EngineError(makeError("INVALID_TASK", "Task text is invalid or exceeds 256 KiB.", "VALIDATION"));
+  }
+  return invoke<EngineTaskResult>("engine_task_run", {
+    prompt: cleanPrompt,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Stop the Engine-owned active session operation. */
+export async function stopEngineTask(): Promise<void> {
+  await invoke<void>("engine_task_stop", {});
 }
 
 export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
