@@ -132,3 +132,13 @@ export interface EngineSessionControlResult {
   accepted: boolean;
   resetOutcome: Json | null;
 }
+
+export type EngineDaemonControlAction = "start" | "status" | "stop" | "logs";
+
+export interface EngineDaemonControlResult {
+  action: EngineDaemonControlAction;
+  ok: boolean;
+  output: string;
+  status: EngineTaskStatus | null;
+  durationMs: number;
+}
