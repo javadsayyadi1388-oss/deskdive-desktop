@@ -78,7 +78,7 @@ struct SessionStatusProjection {
     session_id: String,
     state: EngineSessionState,
     #[serde(default)]
-    pause_cause: Option<String>,
+    pause_cause: Option<EnginePauseCause>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +130,55 @@ pub enum EngineSessionState {
     Editing,
     Reviewing,
     Terminated,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EnginePauseCause {
+    Operator,
+    PhysicalTakeover,
+    ExternalInput,
+    MonitorLost,
+    NoProgress,
+    Review(EngineReviewRejection),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EngineReviewRejection {
+    FocusChanged,
+    DisplayChanged,
+    TargetChanged,
+    EvidenceUnavailable,
+    Expired,
+    Withdrawn,
+    AuthorityLost,
+    EntryBlocked,
+}
+
+impl EnginePauseCause {
+    fn label(self) -> String {
+        match self {
+            Self::Operator => "operator".into(),
+            Self::PhysicalTakeover => "physical_takeover".into(),
+            Self::ExternalInput => "external_input".into(),
+            Self::MonitorLost => "monitor_lost".into(),
+            Self::NoProgress => "no_progress".into(),
+            Self::Review(reason) => {
+                let reason = match reason {
+                    EngineReviewRejection::FocusChanged => "focus_changed",
+                    EngineReviewRejection::DisplayChanged => "display_changed",
+                    EngineReviewRejection::TargetChanged => "target_changed",
+                    EngineReviewRejection::EvidenceUnavailable => "evidence_unavailable",
+                    EngineReviewRejection::Expired => "expired",
+                    EngineReviewRejection::Withdrawn => "withdrawn",
+                    EngineReviewRejection::AuthorityLost => "authority_lost",
+                    EngineReviewRejection::EntryBlocked => "entry_blocked",
+                };
+                format!("review:{reason}")
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -389,7 +438,7 @@ pub async fn status() -> Result<TaskStatus, String> {
     Ok(TaskStatus {
         session_id: current.session.session_id,
         state: current.session.state,
-        pause_cause: current.session.pause_cause,
+        pause_cause: current.session.pause_cause.map(EnginePauseCause::label),
     })
 }
 
