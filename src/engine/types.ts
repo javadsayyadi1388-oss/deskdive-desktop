@@ -181,3 +181,9 @@ export interface CredentialRequest {
   name?: string | null;
   secret?: string | null;
 }
+
+export interface ActivityQuery {
+  area: "history" | "usage";
+  days: number;
+}
+export interface RecordingRequest { action: "start" | "status" | "stop"; }
