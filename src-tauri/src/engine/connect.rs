@@ -90,4 +90,43 @@ mod tests {
         assert_eq!(result.kind, "connect:evil");
         assert!(result.stderr.contains("ENGINE_BAD_HOST"));
     }
+
+    #[test]
+    fn disconnect_uses_the_same_closed_host_allowlist() {
+        for host in ALLOWED_HOSTS {
+            assert_eq!(argv_for_disconnect(host), Some(["disconnect", host]));
+        }
+        for host in ["", "codex --force", "../cursor", "Claude-Code"] {
+            assert_eq!(argv_for_disconnect(host), None);
+        }
+    }
+
+    #[test]
+    fn bad_disconnect_host_never_spawns() {
+        let result = run_disconnect(Path::new("/nonexistent/deskdive"), "evil");
+        assert!(!result.ok);
+        assert_eq!(result.kind, "disconnect:evil");
+        assert!(result.stderr.contains("ENGINE_BAD_HOST"));
+    }
+}
+
+
+/// argv for a host disconnect, or None when the host is not allowlisted.
+pub fn argv_for_disconnect(host: &str) -> Option<[&str; 2]> {
+    if is_allowed_host(host) {
+        Some(["disconnect", host])
+    } else {
+        None
+    }
+}
+
+pub fn run_disconnect(exe: &Path, host: &str) -> EngineRunResult {
+    let kind = format!("disconnect:{host}");
+    match argv_for_disconnect(host) {
+        Some(argv) => run_argv(exe, &kind, &argv, CONNECT_TIMEOUT),
+        None => EngineRunResult::failure(
+            kind,
+            format!("ENGINE_BAD_HOST: unsupported disconnect host: {host}"),
+        ),
+    }
 }
