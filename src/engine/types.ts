@@ -142,3 +142,42 @@ export interface EngineDaemonControlResult {
   status: EngineTaskStatus | null;
   durationMs: number;
 }
+
+export type ProviderAction = "list" | "add" | "edit" | "remove" | "route" | "test";
+export type ProviderRole = "speech" | "brain" | "decide" | "motor" | "verify";
+
+export interface ProviderFields {
+  kind?: string | null;
+  protocol?: string | null;
+  endpoint?: string | null;
+  model?: string | null;
+  apiKeyEnv?: string | null;
+  credentialName?: string | null;
+  thinking?: boolean | null;
+}
+
+export interface ProviderRequest {
+  action: ProviderAction;
+  name?: string | null;
+  rename?: string | null;
+  fields?: ProviderFields | null;
+  role?: ProviderRole | null;
+  provider?: string | null;
+  model?: string | null;
+}
+
+export interface ManagementResult {
+  action: string;
+  ok: boolean;
+  data: Json | null;
+  output: string;
+  durationMs: number;
+}
+
+export type CredentialAction = "list" | "set" | "remove";
+
+export interface CredentialRequest {
+  action: CredentialAction;
+  name?: string | null;
+  secret?: string | null;
+}
