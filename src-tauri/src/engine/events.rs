@@ -7,7 +7,7 @@
 
 use std::{
     io::BufRead,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
