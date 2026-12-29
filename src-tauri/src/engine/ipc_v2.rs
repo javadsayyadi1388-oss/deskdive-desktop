@@ -129,6 +129,7 @@ enum EngineResponse {
     Observation {
         observation_id: u64,
         bounds: EngineRect,
+        #[serde(deserialize_with = "deserialize_image_bytes")]
         image: Vec<u8>,
         #[serde(default)]
         monitors: Vec<EngineMonitorInfo>,
@@ -223,6 +224,41 @@ pub struct EngineObservationResult {
     pub pointer: Option<EnginePointerState>,
     pub captured_at_ms: u64,
     pub duration_ms: u64,
+}
+
+fn deserialize_image_bytes<'de, D>(decoder: D) -> Result<Vec<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{self, SeqAccess, Visitor};
+    use std::fmt;
+
+    struct JpegBytes;
+    impl<'de> Visitor<'de> for JpegBytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("JPEG bytes or a byte array")
+        }
+
+        fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
+            Ok(bytes.to_vec())
+        }
+
+        fn visit_byte_buf<E: de::Error>(self, bytes: Vec<u8>) -> Result<Self::Value, E> {
+            Ok(bytes)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
+            Vec::<u8>::deserialize(de::value::SeqAccessDeserializer::new(sequence))
+        }
+    }
+
+    if decoder.is_human_readable() {
+        Vec::<u8>::deserialize(decoder)
+    } else {
+        decoder.deserialize_bytes(JpegBytes)
+    }
 }
 
 fn encode_base64(bytes: &[u8]) -> String {
@@ -1067,6 +1103,36 @@ mod tests {
         assert!(is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::ConnectionRefused)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::PermissionDenied)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::InvalidData)));
+    }
+
+    #[test]
+    fn observation_jpeg_decoder_accepts_msgpack_binary_and_legacy_arrays() {
+        use serde::ser::{Serialize, Serializer};
+
+        struct Binary<'a>(&'a [u8]);
+        impl Serialize for Binary<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_bytes(self.0)
+            }
+        }
+        #[derive(Serialize)]
+        struct BinaryEnvelope<'a> {
+            image: Binary<'a>,
+        }
+        #[derive(Serialize)]
+        struct ArrayEnvelope<'a> {
+            image: &'a [u8],
+        }
+        #[derive(Deserialize, PartialEq, Debug)]
+        struct DecodedEnvelope {
+            #[serde(deserialize_with = "deserialize_image_bytes")]
+            image: Vec<u8>,
+        }
+        let jpeg = [0xff, 0xd8, 0x11, 0xd9];
+        let binary = rmp_serde::to_vec_named(&BinaryEnvelope { image: Binary(&jpeg) }).unwrap();
+        let array = rmp_serde::to_vec_named(&ArrayEnvelope { image: &jpeg }).unwrap();
+        assert_eq!(rmp_serde::from_slice::<DecodedEnvelope>(&binary).unwrap().image, jpeg);
+        assert_eq!(rmp_serde::from_slice::<DecodedEnvelope>(&array).unwrap().image, jpeg);
     }
 
     #[test]
