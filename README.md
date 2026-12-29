@@ -5,12 +5,14 @@ desktop agent engine — floating command bar, tray icon, global shortcut, and a
 six-section main window (Home, Live Desktop, Model & Voice, Activity,
 Connections, System), in Persian (RTL) and English (LTR), light and dark.
 
-**One installer per platform (v0.0.2):** Windows NSIS `.exe`, macOS
+**One installer per platform (Windows v0.0.3):** Windows NSIS `.exe`, macOS
 (Apple Silicon + Intel) `.dmg`, Linux `.AppImage`/`.deb` — each bundles the
 official DeskDive engine (pinned v0.5.2, MIT OR Apache-2.0, SHA-256 verified
 at build time by `scripts/fetch-engine.mjs`) as a Tauri sidecar, so no
 separate engine install is needed. Engine discovery prefers the bundled
 binary; a configured path / `PATH` install is only a fallback.
+
+The Windows NSIS installer also embeds Microsoft's Evergreen WebView2 offline installer (Tauri `offlineInstaller` mode), so setup does not need internet access to install the WebView2 Runtime when it is missing. Expect roughly 127 MB of additional installer size compared with the online-bootstrapper build.
 
 The GUI does not reimplement the engine and never bypasses its safety model:
 high-impact actions still pause at the engine's own local Confirm HUD, and the
