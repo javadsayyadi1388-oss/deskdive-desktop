@@ -64,6 +64,17 @@ The Rust bridge uses the same closed `ALLOWED_HOSTS` set and 30-second fixed tim
 
 This branch addition remains **unverified** until the head commit passes CI and a Windows manual test confirms registration is removed in the selected host app. This subsection describes PR work, not the current `main` branch baseline.
 
+The branch also adds `engine_observe`, a one-shot authenticated observation request:
+
+| Command | Args | Purpose |
+|---|---|---|
+| `engine_observe` | `{ monitorId?, configuredPath? }` | Request one `Observe(CaptureRequest)` frame from the pinned Engine and return typed screen metadata. |
+
+The CaptureRequest is bounded to a maximum requested raster of 1600×900. The monitor identifier is optional and validated before the IPC request. The client does not request `jpeg_bin_v1`; the v0.5.2 image serializer therefore returns the JPEG as a MessagePack byte sequence, which is decoded into a Rust byte vector. Desktop validates JPEG markers and caps the image at 16 MiB before returning a data URL to the React view. The result includes observation ID, desktop bounds, monitor metadata, optional active-window metadata and pointer state.
+
+This is deliberately a **single explicit snapshot**, initiated by the user's Capture button. It does not start continuous screen capture or background recording. The image is kept in the current Live view state and is not written to Desktop history or preferences. The UI currently offers monitor selection based on metadata returned by the first capture; full monitor selection before the first capture, streaming, cross-platform transports and manual Windows verification remain future work. Do not mark the Live observation issue complete until the head commit passes CI and the capture/permission behavior is manually tested on Windows.
+
+
 The branch also adds `engine_memory_manage` for the Engine's authenticated Memory IPC v2 operations:
 
 | Action | Exact Engine IPC request | Safety / semantics |
