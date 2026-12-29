@@ -274,8 +274,8 @@ export function Home() {
           <div className="workspace-shortcut-grid">
             {([
               ["live", "monitor", t("Live desktop", "دسکتاپ زنده"), t("Observation and displays", "مشاهده و نمایشگرها")],
-              ["models", "brain-circuit", t("Models & Voice", "مدل‌ها و صدا"), t("Providers and speech", "ارائه‌دهنده‌ها و گفتار")],
-              ["connect", "plug", t("Connections", "اتصالات"), t("Hosts and MCP", "میزبان‌ها و MCP")],
+              ["models", "models", t("Models & Voice", "مدل‌ها و صدا"), t("Providers and speech", "ارائه‌دهنده‌ها و گفتار")],
+              ["connect", "integrations", t("Connections", "اتصالات"), t("Hosts and MCP", "میزبان‌ها و MCP")],
             ] as const).map(([route, icon, title, detail]) => (
               <button key={route} className="workspace-shortcut" onClick={() => navigate(route)}>
                 <Icon name={icon} size={18}/>
