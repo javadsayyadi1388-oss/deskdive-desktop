@@ -7,6 +7,7 @@ import type {
   EnginePhase,
   EngineProbe,
   EngineRunResult,
+  EngineObservationResult,
   EngineTaskResult,
   EngineTaskStatus,
   EngineSessionControlAction,
@@ -486,6 +487,20 @@ export async function controlEngineRecording(
 ): Promise<ManagementResult> {
   return invoke<ManagementResult>("engine_recording_control", {
     request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Request one explicit screen capture from the pinned Engine. No background capture is started. */
+export async function observeEngineDesktop(
+  monitorId: string | null = null,
+  configuredPath = "",
+): Promise<EngineObservationResult> {
+  if (monitorId && (monitorId.trim().length > 256 || monitorId.includes("\0"))) {
+    throw new EngineError(makeError("INVALID_MONITOR", "Invalid monitor identifier.", "VALIDATION"));
+  }
+  return invoke<EngineObservationResult>("engine_observe", {
+    monitorId: monitorId?.trim() || null,
     configuredPath: configuredPath.trim() || null,
   });
 }
