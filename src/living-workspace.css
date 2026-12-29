@@ -2522,3 +2522,37 @@ html.deskdive-notch-window body {
   .activity-history-tools { align-items: stretch; flex-direction: column; }
   .activity-history-tools label { min-width: 0; }
 }
+
+
+/* Engine-owned recording indicator in the independent Dynamic Notch */
+.notch-recording-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 3px 6px;
+  border: 1px solid rgba(238, 87, 97, .35);
+  border-radius: 6px;
+  background: rgba(190, 48, 62, .14);
+  color: #E96C77;
+  font: 800 9px var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .06em;
+  line-height: 1.2;
+}
+.notch-recording-indicator > i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.notch-recording-indicator.is-unknown {
+  border-color: rgba(210, 165, 86, .4);
+  background: rgba(210, 165, 86, .12);
+  color: #D7B26C;
+}
+.notch-recording-indicator.is-unknown > i { box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .notch-recording-indicator > i { box-shadow: none; }
+}
