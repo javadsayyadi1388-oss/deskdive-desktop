@@ -17,6 +17,110 @@ use std::{
 };
 
 use super::{runner::run_argv, types::EngineEventPayload};
+use uuid::Uuid;
+
+const SESSION_FACT_VARIANTS: &[&str] = &[
+    "turn_opened",
+    "observation_published",
+    "view_delivered",
+    "action_proposed",
+    "policy_evaluated",
+    "review_settled",
+    "actuation_settled",
+    "verification_settled",
+    "input_state_changed",
+    "intervention",
+    "session_resumed",
+    "authority_revoked",
+    "exchange_bound",
+    "turn_closed",
+    "gap",
+];
+
+struct ValidatedSessionEvent {
+    instance_id: String,
+    sequence: u64,
+    gap_first_missing: Option<u64>,
+    gap_last_missing: Option<u64>,
+}
+
+/// Engine v0.5.2 serializes u64 counters as decimal strings in JSON.
+fn decimal_counter(value: Option<&serde_json::Value>) -> Option<u64> {
+    let text = value?.as_str()?;
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u64>().ok()
+}
+
+/// Validate the complete Schema 1 SessionEvent envelope before it enters the UI.
+fn validate_session_event(value: &serde_json::Value) -> Result<ValidatedSessionEvent, String> {
+    let stamp = value.get("stamp").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "DeskDive event is missing its stamp object.".to_string())?;
+    if stamp.get("schema").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err("DeskDive returned an unsupported session-event schema (expected 1).".into());
+    }
+    let instance_id = stamp.get("instance_id").and_then(serde_json::Value::as_str)
+        .filter(|value| Uuid::parse_str(value).is_ok())
+        .ok_or_else(|| "DeskDive event is missing a valid instance UUID.".to_string())?
+        .to_string();
+    let sequence = decimal_counter(stamp.get("sequence"))
+        .filter(|sequence| *sequence > 0)
+        .ok_or_else(|| "DeskDive event is missing a valid positive decimal-string sequence.".to_string())?;
+    decimal_counter(stamp.get("mono_us"))
+        .ok_or_else(|| "DeskDive event is missing a valid decimal-string monotonic timestamp.".to_string())?;
+
+    let session_id = value.get("session_id").and_then(serde_json::Value::as_str)
+        .filter(|session| !session.trim().is_empty() && session.len() <= 256 && !session.contains('\0'))
+        .ok_or_else(|| "DeskDive event is missing a valid session_id.".to_string())?;
+
+    let fact = value.get("fact").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "DeskDive event is missing its fact object.".to_string())?;
+    if fact.len() != 1 {
+        return Err("DeskDive event must contain exactly one SessionFact variant.".into());
+    }
+    let (kind, payload) = fact.iter().next().expect("fact length checked");
+    if !SESSION_FACT_VARIANTS.contains(&kind.as_str()) || payload.is_null() {
+        return Err("DeskDive event contains an unknown or empty SessionFact variant.".into());
+    }
+
+    let (gap_first_missing, gap_last_missing) = if kind == "gap" {
+        let gap = payload.as_object()
+            .ok_or_else(|| "DeskDive gap event is malformed.".to_string())?;
+        let first = decimal_counter(gap.get("first_missing"))
+            .ok_or_else(|| "DeskDive gap is missing first_missing.".to_string())?;
+        let last = decimal_counter(gap.get("last_missing"))
+            .ok_or_else(|| "DeskDive gap is missing last_missing.".to_string())?;
+        if first == 0 || first > last || last != sequence {
+            return Err("DeskDive gap range does not match its event sequence.".into());
+        }
+        (Some(first), Some(last))
+    } else {
+        (None, None)
+    };
+
+    let _ = session_id;
+    Ok(ValidatedSessionEvent {
+        instance_id,
+        sequence,
+        gap_first_missing,
+        gap_last_missing,
+    })
+}
+
+/// Enforce the Engine cursor contract: ordinary facts are contiguous; a gap
+/// record must explicitly account for every missing sequence after the cursor.
+fn validate_cursor_order(event: &ValidatedSessionEvent, cursor: u64) -> Result<(), String> {
+    let expected = cursor.saturating_add(1);
+    if let (Some(first), Some(last)) = (event.gap_first_missing, event.gap_last_missing) {
+        if first != expected || last != event.sequence {
+            return Err("DeskDive returned a gap that does not begin at the next expected cursor.".into());
+        }
+    } else if event.sequence != expected {
+        return Err("DeskDive session-event sequence jumped without an explicit gap record.".into());
+    }
+    Ok(())
+}
 
 const EVENT_BATCH_TIMEOUT: Duration = Duration::from_secs(8);
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(850);
@@ -143,44 +247,38 @@ impl EventManager {
                                 break;
                             }
                         };
-                        let event_instance = parsed
-                            .get("stamp")
-                            .and_then(|stamp| stamp.get("instance_id"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string);
-                        let sequence = match parsed
-                            .get("stamp")
-                            .and_then(|stamp| stamp.get("sequence"))
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(|value| value.parse::<u64>().ok())
-                        {
-                            Some(value) => value,
-                            None => {
-                                malformed = Some("DeskDive event is missing a valid decimal-string stamp.sequence.".into());
+                        let event = match validate_session_event(&parsed) {
+                            Ok(event) => event,
+                            Err(error) => {
+                                malformed = Some(error);
                                 break;
                             }
                         };
-                        if let Some(next_instance) = event_instance {
-                            if instance_id.as_deref().is_some_and(|known| known != next_instance.as_str()) {
-                                cursor = 0;
-                                if let Ok(mut inner) = manager.inner.lock() {
-                                    if inner.generation == generation {
-                                        inner.cursor = 0;
-                                        inner.instance_id = Some(next_instance.clone());
-                                    }
-                                }
-                            } else if instance_id.is_none() {
-                                if let Ok(mut inner) = manager.inner.lock() {
-                                    if inner.generation == generation {
-                                        inner.instance_id = Some(next_instance.clone());
-                                    }
+                        let next_instance = event.instance_id.clone();
+                        if instance_id.as_deref().is_some_and(|known| known != next_instance.as_str()) {
+                            cursor = 0;
+                            if let Ok(mut inner) = manager.inner.lock() {
+                                if inner.generation == generation {
+                                    inner.cursor = 0;
+                                    inner.instance_id = Some(next_instance.clone());
                                 }
                             }
-                            instance_id = Some(next_instance);
+                        } else if instance_id.is_none() {
+                            if let Ok(mut inner) = manager.inner.lock() {
+                                if inner.generation == generation {
+                                    inner.instance_id = Some(next_instance.clone());
+                                }
+                            }
                         }
+                        instance_id = Some(next_instance);
                         bootstrapped = true;
+                        let sequence = event.sequence;
                         if sequence <= cursor {
                             continue;
+                        }
+                        if let Err(error) = validate_cursor_order(&event, cursor) {
+                            malformed = Some(error);
+                            break;
                         }
                         if batch_count >= MAX_BATCH_EVENTS {
                             malformed = Some("DeskDive event batch exceeded the 4096-event processing limit.".to_string());
@@ -302,33 +400,79 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    fn event(sequence: &str, fact: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "stamp": {
+                "schema": 1,
+                "instance_id": "00000000-0000-0000-0000-000000000001",
+                "sequence": sequence,
+                "mono_us": "12345"
+            },
+            "session_id": "test-session",
+            "fact": fact
+        })
+    }
+
     #[test]
     fn cursor_is_read_as_a_decimal_string_and_preserves_large_values() {
-        let value = serde_json::json!({
-            "stamp": { "sequence": "18446744073709551615" },
-            "session_id": "test",
-            "fact": { "turn_closed": {} }
-        });
-        let sequence = value["stamp"]["sequence"].as_str().unwrap().parse::<u64>().unwrap();
-        assert_eq!(sequence, u64::MAX);
+        let value = event("18446744073709551615", serde_json::json!({"turn_closed": {}}));
+        let validated = validate_session_event(&value).unwrap();
+        assert_eq!(validated.sequence, u64::MAX);
     }
 
     #[test]
     fn cursor_rejects_non_decimal_or_missing_sequences() {
-        for sequence in ["", "-1", "1.5", "1e2", "18446744073709551616"] {
-            let parsed = sequence.parse::<u64>();
-            assert!(parsed.is_err(), "unexpected cursor value: {sequence}");
+        for sequence in ["", "-1", "+1", "1.5", "1e2", "18446744073709551616"] {
+            assert!(decimal_counter(Some(&serde_json::json!(sequence))).is_none(),
+                "unexpected cursor value: {sequence}");
         }
-        let missing = serde_json::json!({"stamp": {}, "fact": {"gap": {}}});
-        assert!(missing.get("stamp").and_then(|s| s.get("sequence")).is_none());
+        assert!(decimal_counter(None).is_none());
+    }
+
+    #[test]
+    fn schema_one_envelope_requires_uuid_session_and_monotonic_timestamp() {
+        let valid = event("1", serde_json::json!({"turn_opened": {}}));
+        assert!(validate_session_event(&valid).is_ok());
+
+        let mut wrong_schema = valid.clone();
+        wrong_schema["stamp"]["schema"] = serde_json::json!(2);
+        assert!(validate_session_event(&wrong_schema).is_err());
+
+        let mut bad_uuid = valid.clone();
+        bad_uuid["stamp"]["instance_id"] = serde_json::json!("not-a-uuid");
+        assert!(validate_session_event(&bad_uuid).is_err());
+
+        let mut missing_session = valid.clone();
+        missing_session["session_id"] = serde_json::json!("");
+        assert!(validate_session_event(&missing_session).is_err());
+
+        let mut bad_mono = valid;
+        bad_mono["stamp"]["mono_us"] = serde_json::json!(12345);
+        assert!(validate_session_event(&bad_mono).is_err());
+    }
+
+    #[test]
+    fn only_known_single_session_fact_variants_are_accepted() {
+        let multiple = event("1", serde_json::json!({"turn_opened": {}, "turn_closed": {}}));
+        let unknown = event("1", serde_json::json!({"future_event": {}}));
+        assert!(validate_session_event(&multiple).is_err());
+        assert!(validate_session_event(&unknown).is_err());
+    }
+
+    #[test]
+    fn ordinary_events_must_be_contiguous_after_the_cursor() {
+        let next = validate_session_event(&event("8", serde_json::json!({"turn_closed": {}}))).unwrap();
+        assert!(validate_cursor_order(&next, 7).is_ok());
+        assert!(validate_cursor_order(&next, 6).is_err());
     }
 
     #[test]
     fn gap_event_sequence_is_the_last_missing_cursor() {
-        let line = r#"{"stamp":{"schema":1,"sequence":"12"},"session_id":"x","fact":{"gap":{"first_missing":"8","last_missing":"12"}}}"#;
-        let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
-        assert_eq!(parsed["fact"]["gap"]["last_missing"], "12");
-        assert_eq!(parsed["stamp"]["sequence"].as_str(), Some("12"));
+        let parsed = event("12", serde_json::json!({"gap": {"first_missing": "8", "last_missing": "12"}}));
+        let validated = validate_session_event(&parsed).unwrap();
+        assert_eq!(validated.gap_last_missing, Some(12));
+        assert!(validate_cursor_order(&validated, 7).is_ok());
+        assert!(validate_cursor_order(&validated, 8).is_err());
     }
 
     #[test]
