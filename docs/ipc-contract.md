@@ -84,6 +84,24 @@ The feature branch also adds `engine_voice_manage`, a closed microphone-diagnost
 
 The operation and device ID are validated; the ID is passed as one separated process argument and cannot create extra argv entries. The diagnostic uses the Engine's own audio implementation, and upstream documents that it does not save or upload captured audio. The Desktop Voice panel therefore verifies device enumeration and local input only. Persistent voice conversation / speech-to-text / spoken model responses are not wired into the Desktop session yet and are not represented as implemented.
 
+The feature branch also exposes the exact v0.5.2 `UpdateSettings(RuntimeSettingsPatch)` request and `Settings(RuntimeSettings)` response through typed Tauri commands:
+
+| Field (wire name) | Accepted values / validation |
+|---|---|
+| `mode` | `standard`, `step_confirm`, `dry_run`, `guide` |
+| `pacing` | `calm`, `standard`, `fast` |
+| `motion_trail` | boolean |
+| `skin` | non-empty local identifier, max 64 ASCII alphanumeric / `-` / `_` / `.` |
+| `locale` | `en`, `zh-CN`, `ja`, `ko`, `es`, `pt-BR`, `ru`, `de`, `tr` (the Engine does not accept `fa` in this release) |
+| `hud_anchor` | `top-left`, `top-right`, `middle-left`, `middle-right`, `bottom-left`, `bottom-right` |
+| `hud_style` | `companion`, `pill`, `tray-only` |
+| `muted` | boolean |
+
+The branch reads the authoritative settings revision from `StatusCurrent` and applies a non-empty, closed-field patch only. Execution-mode changes require explicit UI confirmation. These settings are daemon-owned runtime state, not Desktop-only preferences.
+
+This API does **not** expose general ReviewPolicy, protected-app allowlist, excluded-app, physical-takeover, or arbitrary policy editing. Those remain Engine-owned and must not be presented as live editable settings in Desktop. The runtime settings bridge still requires exact MessagePack tests, latest-head CI and Windows manual read/update/restart verification before issue acceptance.
+
+
 
 
 The branch also adds `engine_memory_manage` for the Engine's authenticated Memory IPC v2 operations:
