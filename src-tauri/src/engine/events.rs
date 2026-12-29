@@ -161,7 +161,7 @@ impl EventManager {
                             }
                         };
                         if let Some(next_instance) = event_instance {
-                            if instance_id.as_deref().is_some_and(|known| known != next_instance) {
+                            if instance_id.as_deref().is_some_and(|known| known != next_instance.as_str()) {
                                 cursor = 0;
                                 if let Ok(mut inner) = manager.inner.lock() {
                                     if inner.generation == generation {
@@ -224,7 +224,9 @@ impl EventManager {
                         terminal_error = Some("DeskDive returned no session events. Event collection may be disabled in [session_events].".into());
                     }
                     let _ = manager.clear_if_current(generation);
-                    emit(EngineEventPayload::done(terminal_error));
+                    if manager.is_current(generation) {
+                        emit(EngineEventPayload::done(terminal_error));
+                    }
                 } else {
                     let _ = manager.clear_if_current(generation);
                 }
