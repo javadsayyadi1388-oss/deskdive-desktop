@@ -68,7 +68,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       en: "Run Engine authentication diagnostics",
       fa: "اجرای عیب‌یابی احراز هویت موتور",
       keywords: ["doctor auth", "credentials", "authentication", "اعتبارنامه"],
-      icon: "shield",
+      icon: "shieldCheck",
       run: () => { void runKind("doctor_auth"); },
     },
     {
@@ -84,7 +84,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       en: streamState === "running" ? "Stop live Engine events" : "Start live Engine events",
       fa: streamState === "running" ? "توقف رویدادهای زنده موتور" : "شروع رویدادهای زنده موتور",
       keywords: ["activity", "events", "stream", "timeline", "رویداد", "فعالیت"],
-      icon: "activity",
+      icon: "monitoring",
       run: () => { void toggleStream(); },
     },
     {
@@ -138,7 +138,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       setSelectedIndex((index) => (index - 1 + results.length) % results.length);
       return;
     }
-    if (event.key === "Enter" && results[selectedIndex]) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && results[selectedIndex]) {
       event.preventDefault();
       execute(results[selectedIndex]);
       return;
@@ -192,7 +192,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
             aria-controls="command-palette-results"
             aria-activedescendant={results.length ? "command-palette-option-" + selectedIndex : undefined}
           />
-          <kbd>Ctrl K</kbd>
+          <kbd>Ctrl / ⌘ K</kbd>
         </label>
         <div className="command-palette-results" id="command-palette-results" role="listbox"
           aria-label={t("Available commands", "فرمان‌های موجود")}>
