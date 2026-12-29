@@ -788,7 +788,7 @@ mod tests {
         assert!(!memory_entry_is_valid(""));
         assert!(!memory_entry_is_valid("  "));
         assert!(!memory_entry_is_valid(&"x".repeat(1_501)));
-        assert!(!memory_entry_is_valid("bad\\0entry"));
+        assert!(!memory_entry_is_valid("bad\0entry"));
     }
 
     #[test]
