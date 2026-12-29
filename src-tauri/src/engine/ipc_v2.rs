@@ -218,6 +218,16 @@ pub struct SessionControlResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DaemonControlResult {
+    pub action: String,
+    pub ok: bool,
+    pub output: String,
+    pub status: Option<TaskStatus>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskStatus {
     pub session_id: String,
     pub state: EngineSessionState,
@@ -456,6 +466,70 @@ pub async fn status() -> Result<TaskStatus, String> {
     })
 }
 
+
+
+/// Run only the four documented Daemon operations; no arbitrary argv is
+/// accepted. Status comes from the authenticated IPC v2 snapshot.
+pub async fn daemon_control(action: &str, configured_path: Option<String>) -> Result<DaemonControlResult, String> {
+    let executable = resolve_engine(configured_path.as_deref())?;
+    match action {
+        "start" => {
+            let started = Instant::now();
+            let current = ensure_daemon(&executable).await?;
+            let status = TaskStatus {
+                session_id: current.session.session_id,
+                state: current.session.state,
+                pause_cause: current.session.pause_cause.map(EnginePauseCause::label),
+            };
+            Ok(DaemonControlResult {
+                action: "start".into(),
+                ok: true,
+                output: "DeskDive daemon is ready.".into(),
+                status: Some(status),
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        }
+        "status" => {
+            let started = Instant::now();
+            let current = read_status().await?;
+            let status = TaskStatus {
+                session_id: current.session.session_id,
+                state: current.session.state,
+                pause_cause: current.session.pause_cause.map(EnginePauseCause::label),
+            };
+            Ok(DaemonControlResult {
+                action: "status".into(),
+                ok: true,
+                output: "DeskDive daemon is reachable.".into(),
+                status: Some(status),
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        }
+        "stop" | "logs" => {
+            let started = Instant::now();
+            let (argv, timeout) = if action == "stop" {
+                (&["daemon", "stop"][..], DAEMON_START_TIMEOUT)
+            } else {
+                (&["daemon", "logs"][..], Duration::from_secs(8))
+            };
+            let path = executable.clone();
+            let action_name = action.to_string();
+            let result = tokio::task::spawn_blocking(move || run_argv(&path, &action_name, argv, timeout))
+                .await.map_err(|error| format!("Daemon {action} worker failed: {error}"))?;
+            if !result.ok {
+                return Err(result.stderr.trim().to_string());
+            }
+            Ok(DaemonControlResult {
+                action: action.to_string(),
+                ok: true,
+                output: if result.stdout.is_empty() { result.stderr } else { result.stdout },
+                status: None,
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        }
+        _ => Err("Unsupported Daemon action.".into()),
+    }
+}
 
 /// Send one of the pinned Engine's closed Session control operations.
 /// The Engine retains authority over physical takeover and approval gates.
