@@ -23,7 +23,7 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 | Daemon | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Task bridge can start the resident daemon via a fixed `daemon start` invocation if the IPC endpoint is unavailable; full status/start/stop/logs controls remain missing. |
 | Session | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Read-only Session status and Engine Stop are wired for the first Windows Task path; Pause/Resume/Reset and full reconnect lifecycle remain missing. CI/manual verification pending. |
 | Event ingestion | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Current EventManager treats `events --jsonl` as a persistent stream. Engine v0.5.2 returns one-shot cursor batches; default off. |
-| Live observation | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine v2 Observe / MCP APIs exist; Desktop does not consume image/viewport IPC. |
+| Live observation | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` (feature branch) | PR #25 adds a one-shot authenticated Engine v2 Observe bridge and explicit Capture UI. No streaming, capture persistence, or non-Windows transport is claimed. |
 | Pointer / action / Guide | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine exposes guarded actions, release, wait, verify and annotation; Desktop has no safe typed integration. |
 | Providers and five roles | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | CLI supports provider CRUD, route and test; Desktop only displays partial doctor facts. |
 | Credentials | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | CLI supports list/set-via-stdin/remove; Desktop must not store or display secret values. |
@@ -38,7 +38,7 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 | Safety and review | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Engine owns Confirm, policy, app exclusions and physical takeover. Desktop must not duplicate or bypass those controls. |
 | Runtime settings | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine v2 exposes bounded RuntimeSettingsPatch; current prefs commands are UI-local preferences. |
 | Safety policy editing | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Policy is in config v1 and requires restart; it is not a generic live toggle API. |
-| Workspace redesign | N/A | `DESKTOP_BRIDGE_MISSING` | Existing main navigation/sidebar still need conversion to Spatial Workbench. Home no longer duplicates the floating Task composer. |
+| Workspace redesign | N/A | `DESKTOP_PARTIAL` (feature branch) | PR #25 replaces the large Orb/Hero with a Task-first Workspace, horizontal Dock, context panels and recent activity; other workspaces still need detailed polish and responsive/manual QA. |
 | Independent top-center Notch | N/A | `DESKTOP_PARTIAL` | Feature branch moves the separate Tauri window to top-center, adds compact/expanded/working sizes and removes Home duplication. Multi-monitor selection, fullscreen policy, focus verification and CI/manual tests remain. |
 | Retro Digital Design System | N/A | `DESKTOP_BRIDGE_MISSING` | A consistent restrained visual system is not yet complete. |
 | Command Palette / motion | N/A | `DESKTOP_BRIDGE_MISSING` | Keyboard workflow and motion system issue remains open. |
@@ -51,12 +51,13 @@ until PR #25 is merged and platform checks are complete.
 
 | Area | Branch implementation | Remaining evidence / gap |
 |---|---|---|
-| Task / foreground agent | Windows-only bounded MessagePack IPC v2 using nonce-bound `PromptWithReport`; real outcome is returned; status and Stop commands are wired to the Engine. | Synchronous request/reply; no stable request-ID `shell_v1` Start/Read/Cancel; CI and manual Windows verification pending; no step-level progress. |
+| Task / foreground agent | Windows-only bounded MessagePack IPC v2 using nonce-bound `PromptWithReport`; real outcome is returned; status and Stop commands are wired to the Engine; Home Workbench task composer is connected to this bridge. | Synchronous request/reply; no stable request-ID `shell_v1` Start/Read/Cancel; CI and manual Windows verification pending; no step-level progress. |
 | Daemon / Session | Typed bridge and UI controls for Start/Status/Logs/Stop, Pause/Resume/Reset/Stop. | Need end-to-end lifecycle and safety/physical-takeover manual verification on Windows. |
 | Event ingestion | Bounded one-shot cursor batches, dedupe and overrun/gap handling replace the long-lived process assumption. | Event buffer is default-off and v0.5.2 cannot reliably distinguish disabled from empty from this read path; manual reconnect/overrun verification pending. |
 | Provider / Credential | Provider registry CRUD, route and test UI; named credential list/set/remove using stdin and never returning secret material. | Manual Windows and provider-specific tests; credential handling must be checked in logs/exports. |
 | Host disconnect | Rust/Tauri/TypeScript/AppState disconnect path and confirmed UI action added; exact six-host allowlist reused. | Head-commit CI and real host-app registration-removal test pending. |
 | Memory | Typed IPC v2 Read/Append/Forget/Reload bridge and a real profile Memory view; deletion requires the exact profile+revision snapshot; text is kept in view state and never persisted in Desktop history/preferences. | CI and Windows IPC/manual QA pending; no generic full-document replacement API in pinned Engine, so whole-document edits remain external. |
+| Live observation | Explicit one-shot `Observe(CaptureRequest)` through authenticated Engine IPC v2; JPEG and typed bounds/monitor/active-window/pointer metadata returned to the Live workspace. | Latest-head CI and Windows capture/permission QA pending; no continuous stream or background capture; monitor preselection before the first frame and non-Windows transport remain incomplete. |
 | Dynamic Notch | Separate top-center Tauri window, compact/expanded/working sizes and Home composer duplication removed. | Multi-monitor selection, fullscreen policy, all status states, focus behavior and manual Windows QA pending. |
 
 ## Security and integrity requirements
