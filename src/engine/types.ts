@@ -81,3 +81,36 @@ export interface AppErrorShape {
   recoverable: boolean;
   details?: unknown;
 }
+
+
+export type EngineTaskOutcome =
+  | "completed"
+  | "planned"
+  | "applied_unverified"
+  | "cancelled"
+  | "failed"
+  | "stopped";
+
+export interface EngineTaskResult {
+  outcome: EngineTaskOutcome;
+  text: string | null;
+  failure: Json | null;
+  durationMs: number;
+}
+
+export type EngineTaskUiState =
+  | "running"
+  | "completed"
+  | "planned"
+  | "unverified"
+  | "cancelled"
+  | "stopped"
+  | "failed"
+  | "stop_requested"
+  | "error";
+
+export interface EngineTaskStateEvent {
+  state: EngineTaskUiState;
+  outcome?: EngineTaskOutcome;
+  durationMs?: number;
+}
