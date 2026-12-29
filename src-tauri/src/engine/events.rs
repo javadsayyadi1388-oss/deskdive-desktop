@@ -6,7 +6,7 @@
 //! reconnects, and never starts a second child while one batch is running.
 
 use std::{
-    io::{BufRead, Cursor},
+    io::BufRead,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,6 +30,8 @@ pub type EmitFn = Arc<dyn Fn(EngineEventPayload) + Send + Sync>;
 struct Inner {
     stop: Option<Arc<AtomicBool>>,
     generation: u64,
+    cursor: u64,
+    instance_id: Option<String>,
 }
 
 pub struct EventManager {
@@ -45,7 +47,7 @@ impl Default for EventManager {
 impl EventManager {
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(Inner { stop: None, generation: 0 }),
+            inner: Mutex::new(Inner { stop: None, generation: 0, cursor: 0, instance_id: None }),
         }
     }
 
@@ -77,11 +79,23 @@ impl EventManager {
             .name("deskdive-events-cursor".into())
             .spawn(move || {
                 let mut cursor = 0u64;
+                let mut instance_id: Option<String> = None;
+                let mut bootstrapped = false;
                 let mut emitted = 0usize;
                 let mut terminal_error: Option<String> = None;
 
+                // Load the last committed cursor for same-process restarts.
+                if let Ok(inner) = manager.inner.lock() {
+                    cursor = inner.cursor;
+                    instance_id = inner.instance_id.clone();
+                }
+
                 while !stop.load(Ordering::Acquire) && manager.is_current(generation) {
-                    let after = cursor.to_string();
+                    // Start with after=0 to discover the Engine instance ID.
+                    // Once the first non-empty batch is seen, continue by
+                    // cursor. This detects a daemon restart without assuming
+                    // that old sequence numbers belong to the new instance.
+                    let after = if bootstrapped { cursor.to_string() } else { "0".to_string() };
                     let argv = ["events", "--jsonl", "--after", after.as_str()];
                     let result = run_argv(&executable, "events", &argv, EVENT_BATCH_TIMEOUT);
 
@@ -129,6 +143,11 @@ impl EventManager {
                                 break;
                             }
                         };
+                        let event_instance = parsed
+                            .get("stamp")
+                            .and_then(|stamp| stamp.get("instance_id"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string);
                         let sequence = match parsed
                             .get("stamp")
                             .and_then(|stamp| stamp.get("sequence"))
@@ -141,8 +160,31 @@ impl EventManager {
                                 break;
                             }
                         };
+                        if let Some(next_instance) = event_instance {
+                            if instance_id.as_deref().is_some_and(|known| known != next_instance) {
+                                cursor = 0;
+                                if let Ok(mut inner) = manager.inner.lock() {
+                                    if inner.generation == generation {
+                                        inner.cursor = 0;
+                                        inner.instance_id = Some(next_instance.clone());
+                                    }
+                                }
+                            } else if instance_id.is_none() {
+                                if let Ok(mut inner) = manager.inner.lock() {
+                                    if inner.generation == generation {
+                                        inner.instance_id = Some(next_instance.clone());
+                                    }
+                                }
+                            }
+                            instance_id = Some(next_instance);
+                        }
+                        bootstrapped = true;
                         if sequence <= cursor {
                             continue;
+                        }
+                        if batch_count >= MAX_BATCH_EVENTS {
+                            malformed = Some("DeskDive event batch exceeded the 4096-event processing limit.".to_string());
+                            break;
                         }
 
                         // The Engine schema intentionally excludes prompts,
@@ -151,13 +193,14 @@ impl EventManager {
                         // redaction before storing event fields.
                         emit(EngineEventPayload::line(line.to_string()));
                         cursor = sequence;
+                        if let Ok(mut inner) = manager.inner.lock() {
+                            if inner.generation == generation {
+                                inner.cursor = cursor;
+                                inner.instance_id = instance_id.clone();
+                            }
+                        }
                         batch_count += 1;
                         emitted = emitted.saturating_add(1);
-
-                        if batch_count > MAX_BATCH_EVENTS {
-                            malformed = Some("DeskDive event batch exceeded the 4096-event processing limit.".into());
-                            break;
-                        }
                     }
 
                     if let Some(error) = malformed {
