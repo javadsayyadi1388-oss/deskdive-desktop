@@ -241,3 +241,34 @@ export interface EngineObservationResult {
   capturedAtMs: number;
   durationMs: number;
 }
+
+export type EngineExecutionMode = "standard" | "step_confirm" | "dry_run" | "guide";
+export type EngineActionPacing = "calm" | "standard" | "fast";
+export type EngineLocale = "en" | "zh-CN" | "ja" | "ko" | "es" | "pt-BR" | "ru" | "de" | "tr";
+export type EngineHudAnchor = "top-left" | "top-right" | "middle-left" | "middle-right" | "bottom-left" | "bottom-right";
+export type EngineHudStyle = "companion" | "pill" | "tray-only";
+export interface EngineRuntimeSettings {
+  revision: number;
+  mode: EngineExecutionMode;
+  pacing: EngineActionPacing;
+  motion_trail: boolean;
+  skin: string;
+  locale: EngineLocale;
+  hud_anchor: EngineHudAnchor;
+  hud_style: EngineHudStyle;
+  muted: boolean;
+}
+export interface EngineRuntimeSettingsPatch {
+  mode?: EngineExecutionMode;
+  pacing?: EngineActionPacing;
+  motion_trail?: boolean;
+  skin?: string;
+  locale?: EngineLocale;
+  hud_anchor?: EngineHudAnchor;
+  hud_style?: EngineHudStyle;
+  muted?: boolean;
+}
+export interface EngineRuntimeSettingsResult {
+  settings: EngineRuntimeSettings;
+  durationMs: number;
+}
