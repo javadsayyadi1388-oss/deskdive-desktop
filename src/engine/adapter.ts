@@ -22,6 +22,8 @@ import type {
   VoiceRequest,
   MemoryRequest,
   MemoryResult,
+  EngineRuntimeSettingsResult,
+  EngineRuntimeSettingsPatch,
   HealthCheck,
   Json,
 } from "./types";
@@ -523,6 +525,29 @@ export async function observeEngineDesktop(
   }
   return invoke<EngineObservationResult>("engine_observe", {
     monitorId: monitorId?.trim() || null,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Read the authoritative RuntimeSettings snapshot owned by the Engine. */
+export async function getEngineRuntimeSettings(configuredPath = ""): Promise<EngineRuntimeSettingsResult> {
+  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_get", {
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Update only the closed RuntimeSettingsPatch fields supported by Engine v0.5.2. */
+export async function updateEngineRuntimeSettings(
+  patch: EngineRuntimeSettingsPatch,
+  configuredPath = "",
+): Promise<EngineRuntimeSettingsResult> {
+  const keys = Object.keys(patch);
+  const allowed = new Set(["mode", "pacing", "motion_trail", "skin", "locale", "hud_anchor", "hud_style", "muted"]);
+  if (!keys.length || keys.some((key) => !allowed.has(key))) {
+    throw new EngineError(makeError("INVALID_RUNTIME_SETTINGS", "Runtime settings update is empty or contains an unsupported field.", "VALIDATION"));
+  }
+  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_update", {
+    patch,
     configuredPath: configuredPath.trim() || null,
   });
 }
