@@ -31,6 +31,7 @@ mod gui {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
+    use serde::Serialize;
     use serde_json::Value;
     use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
     use tauri_plugin_global_shortcut::{ShortcutState};
@@ -38,6 +39,7 @@ mod gui {
     use crate::engine::connect::run_connect;
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::{EventManager, EVENTS_ARGV};
+    use crate::engine::ipc_v2::{self, CommandOutcome, TaskRunResult};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
     use crate::{bar, prefs, tray};
