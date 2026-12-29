@@ -21,6 +21,7 @@ export default function FloatingBar({ embedded = false }: { embedded?: boolean }
   const [text, setText] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
   const [note, setNote] = useState("");
+  const [muted, setMuted] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const timers = useRef<number[]>([]);
   const recognition = useRef<{ stop: () => void } | null>(null);
@@ -31,6 +32,31 @@ export default function FloatingBar({ embedded = false }: { embedded?: boolean }
   useEffect(() => {
     setState((s) => (s === "ready" || s === "waiting" ? idle : s));
   }, [idle]);
+
+  useEffect(() => {
+    type TauriEvents = {
+      event?: {
+        listen?: <T>(name: string, handler: (event: { payload: T }) => void) => Promise<() => void>;
+      };
+    };
+    const api = (window as unknown as { __TAURI__?: TauriEvents }).__TAURI__?.event;
+    if (!api?.listen) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void api.listen<{ muted: boolean }>("bar-mute", ({ payload }) => {
+      setMuted(payload.muted);
+      if (payload.muted) {
+        recognition.current?.stop();
+        recognition.current = null;
+        setState((current) => current === "listening" ? idle : current);
+        setNote(t("Microphone muted from the system tray.", "میکروفون از سینی سیستم بی‌صدا شد."));
+      }
+    }).then((stopListening) => {
+      if (active) unlisten = stopListening;
+      else stopListening();
+    }).catch(() => undefined);
+    return () => { active = false; unlisten?.(); };
+  }, [idle, t]);
 
   const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
   useEffect(() => clearTimers, []);
@@ -76,6 +102,11 @@ export default function FloatingBar({ embedded = false }: { embedded?: boolean }
   };
 
   const toggleMic = () => {
+    if (muted) {
+      setNote(t("Microphone is muted from the system tray. Unmute it there to use voice input.",
+        "میکروفون از سینی سیستم بی‌صدا شده است. برای استفاده، از همان‌جا صدایش را وصل کنید."));
+      return;
+    }
     if (state === "listening") { stop(); return; }
     const Ctor = (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
       .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
@@ -155,7 +186,9 @@ export default function FloatingBar({ embedded = false }: { embedded?: boolean }
           {mode === "do" ? t("Do", "انجام بده") : t("Show me", "نشانم بده")}
         </button>
         <button className={cx("bar-btn", state === "listening" && "is-listening")}
-          aria-label={state === "listening" ? t("Stop listening", "توقف گوش‌دادن") : t("Voice input", "ورودی صوتی")}
+          aria-label={muted ? t("Microphone muted", "میکروفون بی‌صدا") : state === "listening" ? t("Stop listening", "توقف گوش‌دادن") : t("Voice input", "ورودی صوتی")}
+          aria-pressed={state === "listening"}
+          disabled={muted}
           onClick={toggleMic}>
           <Icon name="mic" size={17} />
         </button>
