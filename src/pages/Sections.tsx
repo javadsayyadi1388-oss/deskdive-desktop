@@ -9,6 +9,7 @@ import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
+import { openDynamicNotch } from "../engine/adapter";
 import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
@@ -45,7 +46,7 @@ function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
 
 /* ---------------------------------- Home ---------------------------------- */
 export function Home() {
-  const { t, connected, probe, history, navigate, setOnboardingOpen, prefs } = useApp();
+  const { t, connected, probe, history, navigate, setOnboardingOpen, prefs, pushToast } = useApp();
   const safetyLabel = prefs.safety === "careful"
     ? t("Careful", "محتاط")
     : prefs.safety === "faster" ? t("Faster", "سریع‌تر") : t("Balanced", "متعادل");
@@ -149,7 +150,9 @@ export function Home() {
               end={<button className="btn btn-small" onClick={() => navigate("system", "safety")}>{t("Open", "باز کردن")}</button>} />
             <Row icon="sparkle" title={t("Floating bar", "نوار شناور")}
               detail={t("Quick access from your desktop · Esc collapses it", "دسترسی سریع از دسکتاپ · با Esc جمع می‌شود")}
-              end={<a className="btn btn-small" href="#/bar">{t("Open", "باز کردن")}</a>} />
+              end={<button className="btn btn-small" onClick={() => void openDynamicNotch().catch((error) =>
+                pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
+                  error instanceof Error ? error.message : String(error)))}>{t("Open", "باز کردن")}</button>} />
           </div>
         </div>
 
