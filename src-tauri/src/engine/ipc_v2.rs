@@ -58,7 +58,7 @@ enum EngineRequest<'a> {
     Resume,
     Stop,
     ResetSession,
-    UpdateSettings,
+    UpdateSettings(RuntimeSettingsPatch),
     ReplayHistory,
     MemoryRead { profile: Option<String> },
     MemoryAppend { profile: Option<String>, entry: String },
@@ -82,6 +82,7 @@ struct CurrentStatus {
     session: SessionStatusProjection,
     #[serde(default)]
     prompt_report: bool,
+    settings: EngineRuntimeSettings,
 }
 
 #[derive(Deserialize)]
@@ -147,7 +148,7 @@ enum EngineResponse {
         pointer: Option<EnginePointerState>,
         digest: u128,
     },
-    Settings(serde_json::Value),
+    Settings(EngineRuntimeSettings),
     Reset(serde_json::Value),
     Memory { profile: serde_json::Value, revision: serde_json::Value, entries: Vec<String> },
     Recording(serde_json::Value),
@@ -346,6 +347,69 @@ pub struct TaskStatus {
     pub session_id: String,
     pub state: EngineSessionState,
     pub pause_cause: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeSettingsPatch {
+    pub mode: Option<String>,
+    pub pacing: Option<String>,
+    pub motion_trail: Option<bool>,
+    pub skin: Option<String>,
+    pub locale: Option<String>,
+    pub hud_anchor: Option<String>,
+    pub hud_style: Option<String>,
+    pub muted: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EngineRuntimeSettings {
+    pub revision: u64,
+    pub mode: String,
+    pub pacing: String,
+    pub motion_trail: bool,
+    pub skin: String,
+    pub locale: String,
+    pub hud_anchor: String,
+    pub hud_style: String,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSettingsResult {
+    pub settings: EngineRuntimeSettings,
+    pub duration_ms: u64,
+}
+
+fn validate_runtime_settings_patch(patch: &RuntimeSettingsPatch) -> Result<(), String> {
+    fn one_of(field: &str, value: &Option<String>, allowed: &[&str]) -> Result<(), String> {
+        if let Some(value) = value.as_deref() {
+            if !allowed.contains(&value) {
+                return Err(format!("Unsupported {field} value."));
+            }
+        }
+        Ok(())
+    }
+    one_of("execution mode", &patch.mode, &["standard", "step_confirm", "dry_run", "guide"])?;
+    one_of("action pacing", &patch.pacing, &["calm", "standard", "fast"])?;
+    one_of("locale", &patch.locale, &["en", "zh-CN", "ja", "ko", "es", "pt-BR", "ru", "de", "tr"])?;
+    one_of("HUD anchor", &patch.hud_anchor, &["top-left", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-right"])?;
+    one_of("HUD style", &patch.hud_style, &["companion", "pill", "tray-only"])?;
+    if let Some(skin) = patch.skin.as_deref() {
+        if skin.is_empty() || skin.len() > 64
+            || !skin.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return Err("Invalid skin identifier.".into());
+        }
+    }
+    if patch.mode.is_none() && patch.pacing.is_none() && patch.motion_trail.is_none()
+        && patch.skin.is_none() && patch.locale.is_none() && patch.hud_anchor.is_none()
+        && patch.hud_style.is_none() && patch.muted.is_none()
+    {
+        return Err("At least one runtime setting must be provided.".into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -715,6 +779,43 @@ pub async fn memory_manage(
     }
 }
 
+/// Read the current Engine-owned runtime settings snapshot.
+pub async fn runtime_settings_get(
+    configured_path: Option<String>,
+) -> Result<RuntimeSettingsResult, String> {
+    let executable = resolve_engine(configured_path.as_deref())?;
+    let started = Instant::now();
+    let current = ensure_daemon(&executable).await?;
+    Ok(RuntimeSettingsResult {
+        settings: current.settings,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Apply only fields supported by the pinned v0.5.2 RuntimeSettingsPatch.
+pub async fn runtime_settings_update(
+    patch: RuntimeSettingsPatch,
+    configured_path: Option<String>,
+) -> Result<RuntimeSettingsResult, String> {
+    validate_runtime_settings_patch(&patch)?;
+    let executable = resolve_engine(configured_path.as_deref())?;
+    ensure_daemon(&executable).await?;
+    let started = Instant::now();
+    let bytes = exchange(EngineRequest::UpdateSettings(patch), STATUS_TIMEOUT).await?;
+    let response: EngineResponse = rmp_serde::from_slice(&bytes)
+        .map_err(|error| format!("Invalid DeskDive settings response: {error}"))?;
+    match response {
+        EngineResponse::Settings(settings) => Ok(RuntimeSettingsResult {
+            settings,
+            duration_ms: started.elapsed().as_millis() as u64,
+        }),
+        EngineResponse::Error { code, message } => {
+            Err(format!("DeskDive settings update failed ({code}): {message}"))
+        }
+        _ => Err("DeskDive returned an unexpected response for UpdateSettings.".into()),
+    }
+}
+
 /// Read the daemon-owned session state. This is a status snapshot, not an
 /// estimated progress signal.
 pub async fn status() -> Result<TaskStatus, String> {
@@ -999,6 +1100,69 @@ mod tests {
         let expected = rmp_serde::to_vec_named(&ExpectedWire {
             protocol_version: IPC_PROTOCOL_VERSION,
             request: ExpectedRequest::Observe(EngineCaptureRequest { monitor_id: Some("display-1".into()), max_size: Some((1600, 900)) }),
+            jpeg_bin_v1: None,
+        }).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn runtime_settings_patch_rejects_unlisted_values_and_empty_updates() {
+        assert!(validate_runtime_settings_patch(&RuntimeSettingsPatch {
+            mode: Some("dry_run".into()), ..Default::default()
+        }).is_ok());
+        assert!(validate_runtime_settings_patch(&RuntimeSettingsPatch {
+            mode: Some("shell".into()), ..Default::default()
+        }).is_err());
+        assert!(validate_runtime_settings_patch(&RuntimeSettingsPatch {
+            locale: Some("fa".into()), ..Default::default()
+        }).is_err());
+        assert!(validate_runtime_settings_patch(&RuntimeSettingsPatch {
+            hud_style: Some("arbitrary-html".into()), ..Default::default()
+        }).is_err());
+        assert!(validate_runtime_settings_patch(&RuntimeSettingsPatch::default()).is_err());
+    }
+
+    #[test]
+    fn runtime_settings_patch_uses_exact_pinned_engine_field_names() {
+        let patch = RuntimeSettingsPatch {
+            mode: Some("step_confirm".into()),
+            pacing: Some("calm".into()),
+            motion_trail: Some(true),
+            skin: None,
+            locale: None,
+            hud_anchor: Some("top-left".into()),
+            hud_style: Some("pill".into()),
+            muted: Some(false),
+        };
+        let encoded = rmp_serde::to_vec_named(&patch).unwrap();
+        let decoded: serde_json::Value = rmp_serde::from_slice(&encoded).unwrap();
+        assert_eq!(decoded["motion_trail"], true);
+        assert_eq!(decoded["hud_anchor"], "top-left");
+        assert_eq!(decoded["mode"], "step_confirm");
+    }
+
+    #[test]
+    fn update_settings_request_keeps_upstream_enum_ordinal_and_payload() {
+        #[derive(Serialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Expected {
+            ReadSessionEvents { after: String }, Status, StatusCurrent, Shell, StopBound,
+            Prompt { text: String }, PromptWithReport { text: String, nonce: Uuid },
+            Observe(EngineCaptureRequest), ObserveRoi, ObserveSince, Submit, SubmitCapabilities,
+            SubmitWithOptions, Pause, Resume, Stop, ResetSession, UpdateSettings(RuntimeSettingsPatch),
+        }
+        let actual = rmp_serde::to_vec_named(&WireRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: EngineRequest::UpdateSettings(RuntimeSettingsPatch {
+                mode: Some("dry_run".into()), ..Default::default()
+            }),
+            jpeg_bin_v1: None,
+        }).unwrap();
+        let expected = rmp_serde::to_vec_named(&WireRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: Expected::UpdateSettings(RuntimeSettingsPatch {
+                mode: Some("dry_run".into()), ..Default::default()
+            }),
             jpeg_bin_v1: None,
         }).unwrap();
         assert_eq!(actual, expected);
