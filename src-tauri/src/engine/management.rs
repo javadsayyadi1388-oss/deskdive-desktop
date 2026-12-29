@@ -394,3 +394,52 @@ mod tests {
         assert_eq!(value["authorization"], "[REDACTED]");
     }
 }
+
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityQuery {
+    pub area: String,
+    pub days: u16,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingRequest {
+    pub action: String,
+}
+
+pub fn read_activity(
+    configured_path: Option<&str>,
+    request: ActivityQuery,
+) -> Result<ManagementResult, String> {
+    let executable = resolve_engine(configured_path)?;
+    if !(1..=365).contains(&request.days) {
+        return Err("The activity range must be between 1 and 365 days.".into());
+    }
+    let area = match request.area.as_str() {
+        "history" => "history",
+        "usage" => "usage",
+        _ => return Err("Unsupported activity query.".into()),
+    };
+    let days = request.days.to_string();
+    let argv = ["--json", area, "--days", days.as_str()];
+    let result = run_argv(&executable, area, &argv, MANAGEMENT_TIMEOUT);
+    parse_result(area, result)
+}
+
+pub fn recording_control(
+    configured_path: Option<&str>,
+    request: RecordingRequest,
+) -> Result<ManagementResult, String> {
+    let executable = resolve_engine(configured_path)?;
+    let action = match request.action.as_str() {
+        "start" => "start",
+        "status" => "status",
+        "stop" => "stop",
+        _ => return Err("Unsupported recording action.".into()),
+    };
+    let argv = ["--json", "record", action];
+    let result = run_argv(&executable, "record", &argv, MANAGEMENT_TIMEOUT);
+    parse_result(action, result)
+}
