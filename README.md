@@ -1,32 +1,9 @@
 # DeskDive Desktop
 
-A local-first desktop GUI for the [DeskDive](https://github.com/lymvista/DeskDive)
-desktop agent engine — floating command bar, tray icon, global shortcut, and a
-six-section main window (Home, Live Desktop, Model & Voice, Activity,
-Connections, System), in Persian (RTL) and English (LTR), light and dark.
+## Typography
 
-**One installer per platform (v0.0.2):** Windows NSIS `.exe`, macOS
-(Apple Silicon + Intel) `.dmg`, Linux `.AppImage`/`.deb` — each bundles the
-official DeskDive engine (pinned v0.5.2, MIT OR Apache-2.0, SHA-256 verified
-at build time by `scripts/fetch-engine.mjs`) as a Tauri sidecar, so no
-separate engine install is needed. Engine discovery prefers the bundled
-binary; a configured path / `PATH` install is only a fallback.
+The interface uses the locally bundled **Mikhak Variable** semi-handwritten typeface for Persian and Latin UI text. It is licensed under SIL Open Font License 1.1; see `src/assets/fonts/OFL-Mikhak.txt`. Technical command output keeps a system monospace stack for legibility.
 
-The GUI does not reimplement the engine and never bypasses its safety model:
-high-impact actions still pause at the engine's own local Confirm HUD, and the
-only commands the GUI can run are a small allowlist executed by the Rust
-backend without a shell (see [`docs/ipc-contract.md`](docs/ipc-contract.md)).
-
-> ⚠️ **Status — read this first.** This is a work in progress. The frontend
-> and unit tests run today; the Tauri/Rust backend and NSIS installer are
-> being built against the IPC contract, and **nothing engine-dependent has
-> been verified against the real DeskDive engine on Windows yet**. Until
-> [`docs/windows-checklist.md`](docs/windows-checklist.md) has been run on a
-> Windows machine, treat every engine-dependent feature as PARTIAL
-> ([`docs/feature-coverage.md`](docs/feature-coverage.md) is the honest
-> matrix). The installer is currently **unsigned**, so SmartScreen will warn;
-> verify the published SHA256 before installing
-> ([`docs/install-fa.md`](docs/install-fa.md)).
 
 ## Architecture
 

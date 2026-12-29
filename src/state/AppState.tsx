@@ -26,7 +26,7 @@ export interface RunRecord {
 
 export const PREFS_KEY = "deskdive-desktop.gui.v2";
 export const DEFAULT_PREFS: AppPrefs = {
-  theme: "light", lang: "fa", sidebarCollapsed: false, enginePath: "",
+  theme: "dark", lang: "fa", sidebarCollapsed: false, enginePath: "",
   pointer: { trail: 18, radius: 26, ripple: true, ring: true },
   onboardingDone: false, safety: "balanced", barMode: "show",
 };
