@@ -39,7 +39,7 @@ mod gui {
     use crate::engine::connect::{run_connect, run_disconnect};
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
-    use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, SessionControlResult, TaskRunResult, TaskStatus};
+    use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, MemoryActionRequest, MemoryActionResult, SessionControlResult, TaskRunResult, TaskStatus};
     use crate::engine::management::{self, ActivityQuery, CredentialRequest, ManagementResult, ProviderRequest, RecordingRequest};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
@@ -257,6 +257,17 @@ mod gui {
         }).await.map_err(|error| format!("Credential worker failed: {error}"))?
     }
 
+    #[tauri::command]
+    pub async fn engine_memory_manage(
+        request: MemoryActionRequest,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<MemoryActionResult, String> {
+        remember_configured(&state, &configured_path);
+        ipc_v2::memory_manage(request, configured_path).await
+    }
+
+
 
     #[tauri::command]
     pub async fn engine_activity_query(
@@ -356,6 +367,7 @@ mod gui {
                 engine_task_status,
                 engine_provider_manage,
                 engine_credential_manage,
+                engine_memory_manage,
                 engine_activity_query,
                 engine_recording_control,
                 engine_session_control,
