@@ -2198,3 +2198,192 @@ html.deskdive-notch-window body {
   .notch-monitor-control { max-width: 110px; }
   .notch-monitor-control select { max-width: 110px; }
 }
+
+
+
+/* Engine-owned runtime settings */
+.runtime-settings-panel,
+.runtime-settings-unavailable {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.runtime-settings-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 13px;
+}
+.runtime-settings-heading > div { display: grid; gap: 5px; }
+.runtime-settings-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+}
+.runtime-settings-heading p {
+  max-width: 700px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.runtime-settings-revision {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.runtime-settings-revision span {
+  color: var(--muted);
+  font: 9px var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .06em;
+}
+.runtime-settings-revision code {
+  color: var(--accent);
+  font: 11px var(--font-mono, ui-monospace, monospace);
+}
+.runtime-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.runtime-setting-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.runtime-setting-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.runtime-setting-card-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+.runtime-setting-card-heading strong {
+  color: var(--text);
+  font-size: 11px;
+}
+.runtime-setting-card-heading > span {
+  color: var(--muted);
+  font-size: 9px;
+}
+.runtime-setting-card select {
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.runtime-setting-card select:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  outline-offset: 1px;
+}
+.runtime-setting-card > small {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.65;
+}
+.runtime-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 39px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.runtime-switch i {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex: none;
+  border-radius: 99px;
+  background: var(--surface-2);
+  transition: background .16s ease;
+}
+.runtime-switch i::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  content: "";
+  transition: transform .16s ease, background .16s ease;
+}
+.runtime-switch.is-on {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  color: var(--accent);
+}
+.runtime-switch.is-on i { background: var(--accent); }
+.runtime-switch.is-on i::after {
+  transform: translateX(14px);
+  background: var(--accent-ink);
+}
+.runtime-switch:disabled { opacity: .6; cursor: wait; }
+.runtime-settings-boundary {
+  margin: 0;
+  padding: 11px 13px;
+  border-inline-start: 2px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.runtime-settings-loading,
+.runtime-settings-unavailable {
+  padding: 22px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.runtime-settings-unavailable {
+  justify-items: center;
+}
+.runtime-settings-unavailable strong { color: var(--text); }
+.runtime-settings-unavailable p {
+  max-width: 460px;
+  margin: 0;
+  line-height: 1.7;
+}
+.system-settings-layout {
+  display: grid;
+  gap: 18px;
+}
+@media (max-width: 640px) {
+  .runtime-settings-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .runtime-switch,
+  .runtime-switch i,
+  .runtime-switch i::after { transition: none; }
+}
