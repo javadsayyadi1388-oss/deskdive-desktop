@@ -7,6 +7,7 @@ import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
 import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
+import { ActivityDataControls } from "./ActivityDataControls";
 import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
@@ -598,7 +599,7 @@ export function Activity() {
         { id: "monitoring", en: "Event stream", fa: "جریان رویداد" },
         { id: "memory", en: "Memory", fa: "حافظه" },
       ]} />
-      {tab === "sessions" && <><SessionControls /><RunList runs={history} /></>}
+      {tab === "sessions" && <><SessionControls /><ActivityDataControls /><RunList runs={history} /></>}
       {tab === "monitoring" && (
         <div>
           <div className="btn-row">
