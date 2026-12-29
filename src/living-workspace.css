@@ -888,3 +888,166 @@ html.deskdive-notch-window body {
   .workspace-dock-item { transition: none; }
   .context-inspector, .inspector-scrim { animation: none; }
 }
+
+
+/* Provider / credential management */
+.management-stack {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+.management-heading,
+.management-form-title,
+.management-actions,
+.management-fields,
+.provider-card,
+.provider-card-actions,
+.credential-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.management-heading,
+.management-form-title {
+  justify-content: space-between;
+}
+.management-heading > div { display: grid; gap: 3px; }
+.management-heading strong,
+.management-form-title strong { color: var(--text); font-size: 14px; }
+.management-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.provider-route-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.provider-route {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.provider-route span {
+  color: var(--muted);
+  font: 10px var(--font-mono);
+  letter-spacing: .07em;
+}
+.provider-route strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.management-form {
+  display: grid;
+  gap: 13px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.management-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.management-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.management-fields input,
+.provider-card-actions select {
+  width: 100%;
+  min-width: 0;
+  height: 39px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  outline: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.management-fields input:focus,
+.provider-card-actions select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.management-fields .management-field-wide { grid-column: 1 / -1; }
+.management-checkbox {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.management-checkbox input { accent-color: var(--accent); }
+.management-actions { justify-content: flex-end; }
+.management-help,
+.management-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+.provider-card,
+.credential-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.provider-card-main {
+  display: grid;
+  min-width: 190px;
+  flex: 1;
+  gap: 4px;
+}
+.provider-card-main strong { color: var(--text); font-size: 13px; }
+.provider-card-main span { color: var(--accent); font-size: 10px; }
+.provider-card-main small { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.provider-card-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.provider-card-actions select { width: auto; min-width: 104px; }
+.credential-row > span { display: inline-flex; align-items: center; gap: 9px; color: var(--accent); }
+.credential-row strong { color: var(--text); font-size: 12px; }
+.management-unavailable {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  margin: 22px 0;
+  padding: 32px 18px;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.management-unavailable strong { color: var(--text); font-size: 14px; }
+.management-unavailable p { max-width: 420px; margin: 0; font-size: 12px; line-height: 1.6; }
+@media (max-width: 920px) {
+  .provider-route-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .provider-card-actions { justify-content: flex-start; }
+}
+@media (max-width: 620px) {
+  .provider-route-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .management-fields { grid-template-columns: 1fr; }
+  .management-fields .management-field-wide { grid-column: auto; }
+  .provider-card { align-items: flex-start; flex-direction: column; }
+  .provider-card-actions { width: 100%; }
+}
