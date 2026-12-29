@@ -8,7 +8,7 @@
 //! - stdout/stderr are each capped at 1 MiB with an explicit truncation
 //!   marker, while the pipes keep draining so the child never blocks.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -170,10 +170,37 @@ pub fn engine_command(exe: &Path, argv: &[&str]) -> Command {
 }
 
 /// Run one already-validated argv against the engine and collect the result
-/// in the IPC shape. `kind` is only the label echoed back to the frontend.
+/// in the IPC shape. The kind is only the label echoed back to the frontend.
 pub fn run_argv(exe: &Path, kind: &str, argv: &[&str], timeout: Duration) -> EngineRunResult {
+    run_argv_inner(exe, kind, argv, None, timeout)
+}
+
+/// Run a fixed/validated command with a one-shot stdin payload. This exists
+/// for Engine operations such as credential set --stdin; sensitive material
+/// is written to the child's pipe and is never placed in argv or environment.
+pub fn run_argv_with_stdin(
+    exe: &Path,
+    kind: &str,
+    argv: &[&str],
+    stdin_payload: &[u8],
+    timeout: Duration,
+) -> EngineRunResult {
+    run_argv_inner(exe, kind, argv, Some(stdin_payload), timeout)
+}
+
+fn run_argv_inner(
+    exe: &Path,
+    kind: &str,
+    argv: &[&str],
+    stdin_payload: Option<&[u8]>,
+    timeout: Duration,
+) -> EngineRunResult {
     let started = Instant::now();
-    let mut child: Child = match engine_command(exe, argv).spawn() {
+    let mut command = engine_command(exe, argv);
+    if stdin_payload.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child: Child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {
             return EngineRunResult {
@@ -191,6 +218,16 @@ pub fn run_argv(exe: &Path, kind: &str, argv: &[&str], timeout: Duration) -> Eng
         }
     };
 
+    let stdin_writer = stdin_payload.and_then(|payload| {
+        child.stdin.take().map(|mut stdin| {
+            let bytes = payload.to_vec();
+            std::thread::spawn(move || {
+                let result = stdin.write_all(&bytes);
+                drop(stdin);
+                result
+            })
+        })
+    });
     let stdout_reader = child.stdout.take().map(spawn_pipe_reader);
     let stderr_reader = child.stderr.take().map(spawn_pipe_reader);
 
@@ -210,28 +247,28 @@ pub fn run_argv(exe: &Path, kind: &str, argv: &[&str], timeout: Duration) -> Eng
         }
     };
 
-    // Short grace for the pipes to drain after exit/kill; a grandchild
-    // holding a pipe open must not stall the IPC response.
+    // If the process exits or is killed, its stdin reader closes the pipe and
+    // the writer thread returns. Never surface the secret or writer error.
+    if let Some(writer) = stdin_writer {
+        let _ = writer.join();
+    }
+
     let grace = Duration::from_millis(300);
-    let stdout = stdout_reader.map(|r| r.collect(grace)).unwrap_or_default();
-    let stderr = stderr_reader.map(|r| r.collect(grace)).unwrap_or_default();
+    let stdout = stdout_reader.map(|reader| reader.collect(grace)).unwrap_or_default();
+    let stderr = stderr_reader.map(|reader| reader.collect(grace)).unwrap_or_default();
 
     let code = if timed_out {
         None
     } else {
-        status.and_then(|s| s.code())
+        status.and_then(|status| status.code())
     };
     let stderr = if timed_out {
         let note = format!(
-            "ENGINE_TIMEOUT: `deskdive {}` did not finish within {}s and was stopped.",
+            "ENGINE_TIMEOUT: deskdive {} did not finish within {}s and was stopped.",
             argv.join(" "),
             timeout.as_secs()
         );
-        if stderr.is_empty() {
-            note
-        } else {
-            format!("{stderr}\n{note}")
-        }
+        if stderr.is_empty() { note } else { format!("{stderr}\n{note}") }
     } else {
         stderr
     };
