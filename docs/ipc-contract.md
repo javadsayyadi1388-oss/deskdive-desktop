@@ -66,13 +66,23 @@ This is the Engine-side protocol that new Desktop bridges must implement. Its ca
 - Unix: local runtime Unix socket with owner and permission checks; resolve it using the upstream runtime-scope algorithm.
 - `StatusCurrent` returns the current status projection and Engine instance metadata. Validate protocol and instance before any capability-dependent operation.
 
-### Typed Task interface
+### Current Desktop Task path: PromptWithReport
 
-The v0.5.2 Engine contains an additive `shell_v1` protocol capability. If and only if `StatusCurrent` reports `shell_v1=true`, Desktop may use:
+The first Windows Desktop implementation uses the exact v0.5.2 `IpcRequest::PromptWithReport { text, nonce }` request. The client:
+
+1. Opens the current-user named pipe at the Engine's documented endpoint and verifies the pipe owner SID.
+2. Requests `StatusCurrent`, reads `status.instance.nonce` and verifies the IPC protocol version.
+3. Ensures the resident daemon is running using the fixed allowlisted invocation `daemon start` (never a user-supplied command).
+4. Sends `PromptWithReport` with that nonce and the prompt inside the bounded MessagePack frame. Prompt text is never added to process arguments, environment variables or logs.
+5. Reads a real `PromptReport` terminal outcome and the authoritative session ID/status. The UI distinguishes completed, planned, applied-unverified, cancelled, failed and stopped outcomes.
+
+The current bridge is Windows-only and still requires CI plus a manual Windows handshake/task/stop test before it is considered verified. It is a synchronous request/reply path with a separate 30-minute Task timeout and 20-second status/stop timeout. The UI can poll current Session status while the request is in flight; this does not represent step-level progress.
+
+### Optional shell_v1 Task lifecycle
+
+The Engine also has an additive `shell_v1` capability. The separate `IpcRequest::Shell(ShellRequest)` contract is only available after `StatusCurrent` reports `shell_v1=true`:
 
 ```text
-IpcRequest::Shell(ShellRequest)
-
 ShellRequest:
   Select { profile: string }
   Start { request_id: UUID, prompt: string }
@@ -91,13 +101,13 @@ IpcResponse::Shell {
 }
 ```
 
-Implementation requirements:
-- Negotiate status and `shell_v1` before offering Task submission.
+This optional request-ID-based lifecycle is not yet exposed by Desktop. Before doing so:
+- Negotiate `shell_v1=true`; never assume it is available.
 - Generate a stable UUID per request and retain it across retries/reconnects.
 - If Start acknowledgement is ambiguous, call Read with that same UUID; do not replay Start.
 - Cancel the same UUID; do not claim a stop until Engine reports cancellation/terminal state.
 - Enforce one active task/owner as required by Engine.
-- The prompt is carried inside the bounded MessagePack local IPC frame, never argv, shell, environment variables, logs or crash diagnostics.
+- The prompt remains inside the bounded MessagePack local IPC frame, never argv, shell, environment variables, logs or crash diagnostics.
 - Do not add a generic `engine_exec` string command.
 - Confirm/HUD, approval, policy and physical takeover remain entirely Engine-owned.
 
