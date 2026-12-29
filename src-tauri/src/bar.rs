@@ -43,6 +43,10 @@ fn dimensions(mode: &str) -> Option<(f64, f64)> {
         "idle" => Some((420.0, 56.0)),
         "expanded" => Some((720.0, 176.0)),
         "working" => Some((640.0, 148.0)),
+        "listening" => Some((520.0, 164.0)),
+        "paused" => Some((620.0, 176.0)),
+        "success" => Some((540.0, 136.0)),
+        "error" => Some((620.0, 164.0)),
         _ => None,
     }
 }
@@ -130,6 +134,10 @@ mod tests {
         assert_eq!(dimensions("idle"), Some((420.0, 56.0)));
         assert_eq!(dimensions("expanded"), Some((720.0, 176.0)));
         assert_eq!(dimensions("working"), Some((640.0, 148.0)));
+        assert_eq!(dimensions("listening"), Some((520.0, 164.0)));
+        assert_eq!(dimensions("paused"), Some((620.0, 176.0)));
+        assert_eq!(dimensions("success"), Some((540.0, 136.0)));
+        assert_eq!(dimensions("error"), Some((620.0, 164.0)));
         assert_eq!(dimensions("unknown"), None);
     }
 }
