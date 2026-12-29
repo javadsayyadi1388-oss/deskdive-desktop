@@ -10,6 +10,7 @@ import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
 import { VoiceManagement } from "./VoiceManagement";
+import { EngineRuntimeSettingsPanel } from "./EngineRuntimeSettings";
 import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction, EngineObservationResult } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
@@ -1030,7 +1031,9 @@ export function System() {
       )}
 
       {tab === "settings" && (
-        <div className="list">
+        <>
+          <EngineRuntimeSettingsPanel />
+          <div className="list">
           <Row icon="globe" title={t("Language", "زبان")} detail={t("Persian is right-to-left.", "فارسی راست‌به‌چپ است.")}
             end={<>
               <button className={cx("btn btn-small", prefs.lang === "fa" && "btn-primary")} onClick={() => setPrefs({ lang: "fa" })}>فارسی</button>
@@ -1066,7 +1069,8 @@ export function System() {
               localStorage.removeItem("deskdive-desktop.gui.v1");
               pushToast("success", t("Preferences cleared — reload to reset", "ترجیحات پاک شد — برای بازنشانی تازه‌سازی کنید"));
             }}>{t("Clear", "پاک‌کردن")}</button>} />
-        </div>
+          </div>
+        </>
       )}
 
       {tab === "about" && (
