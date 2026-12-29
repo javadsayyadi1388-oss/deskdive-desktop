@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import { controlEngineRecording, queryEngineActivity, redact, redactValue } from "../engine/adapter";
-import type { ManagementResult } from "../engine/types";
+import type { Json, ManagementResult } from "../engine/types";
 import { useApp } from "../state/AppState";
 
 type ActivityTab = "history" | "usage" | "recording";
@@ -66,7 +66,7 @@ function optionalNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 function safeJson(value: unknown): string {
-  try { return JSON.stringify(redactValue(value), null, 2).slice(0, 5000); }
+  try { return JSON.stringify(redactValue(value as Json), null, 2).slice(0, 5000); }
   catch { return redact(String(value)).slice(0, 5000); }
 }
 function formatTokens(value: unknown): string {
@@ -147,8 +147,9 @@ export function ActivityDataControls() {
       const data = result.data;
       if (area === "history") {
         if (!Array.isArray(data)) throw new Error("Engine history response was not a record array.");
-        const records = data.filter((item): item is UnknownRecord =>
-          Boolean(item && typeof item === "object" && !Array.isArray(item))) as HistoryRecord[];
+        const records = data
+          .filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item)))
+          .map((item) => recordOf(item)) as HistoryRecord[];
         setHistory(records);
       } else {
         const summary = recordOf(data);
