@@ -11,6 +11,16 @@ type TauriApi = {
   event?: { listen?: <T>(name: string, handler: (event: { payload: T }) => void) => Promise<() => void> };
 };
 
+type BarMonitorInfo = {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  primary: boolean;
+  selected: boolean;
+};
+
 function outcomeState(outcome: EngineTaskOutcome): BarState {
   if (outcome === "completed") return "done";
   if (outcome === "failed") return "error";
@@ -38,6 +48,8 @@ export default function FloatingBar() {
   const [resultText, setResultText] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [muted, setMuted] = useState(false);
+  const [monitors, setMonitors] = useState<BarMonitorInfo[]>([]);
+  const [selectedMonitorId, setSelectedMonitorId] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const recognition = useRef<{ stop: () => void } | null>(null);
   const busyRef = useRef(false);
@@ -51,6 +63,35 @@ export default function FloatingBar() {
     document.documentElement.classList.add("deskdive-notch-window");
     return () => document.documentElement.classList.remove("deskdive-notch-window");
   }, []);
+
+  useEffect(() => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    if (!api?.core?.invoke) return;
+    let active = true;
+    api.core.invoke<BarMonitorInfo[]>("bar_list_monitors")
+      .then((items) => {
+        if (!active) return;
+        setMonitors(items);
+        const selected = items.find((item) => item.selected) ?? items.find((item) => item.primary) ?? items[0];
+        if (selected) setSelectedMonitorId(selected.id);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const changeMonitor = async (monitorId: string) => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    if (!api?.core?.invoke || !monitorId || monitorId === selectedMonitorId) return;
+    const previous = selectedMonitorId;
+    setSelectedMonitorId(monitorId);
+    try {
+      await api.core.invoke<void>("bar_set_monitor", { monitorId });
+      setMonitors((items) => items.map((item) => ({ ...item, selected: item.id === monitorId })));
+    } catch (error) {
+      setSelectedMonitorId(previous);
+      setResultText(error instanceof Error ? error.message : t("Could not move the Notch to that display.", "انتقال نوار به آن نمایشگر ممکن نشد."));
+    }
+  };
 
   useEffect(() => {
     setState((old) => old === "ready" || old === "error" ? (connected ? "ready" : "error") : old);
@@ -291,6 +332,19 @@ export default function FloatingBar() {
             <span className="notch-status">{labels[state]}</span>
           </div>
           <div className="notch-header-actions">
+            {monitors.length > 1 && (
+              <label className="notch-monitor-control">
+                <span>{t("Display", "نمایشگر")}</span>
+                <select value={selectedMonitorId} onChange={(event) => void changeMonitor(event.target.value)}
+                  aria-label={t("Choose Dynamic Notch display", "انتخاب نمایشگر نوار هوشمند")}>
+                  {monitors.map((monitor) => (
+                    <option key={monitor.id} value={monitor.id}>
+                      {monitor.label}{monitor.primary ? ` · ${t("Primary", "اصلی")}` : ""} · {monitor.width}×{monitor.height}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {sessionId && <code className="notch-session" title={t("Engine session ID", "شناسه نشست موتور")}>{sessionId.slice(0, 10)}</code>}
             <button className="notch-icon-btn" onClick={() => setCompact(true)}
               aria-label={t("Collapse Notch", "جمع‌کردن نوار")}>
