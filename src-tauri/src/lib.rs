@@ -38,7 +38,7 @@ mod gui {
 
     use crate::engine::connect::run_connect;
     use crate::engine::discovery::resolve_engine;
-    use crate::engine::events::{EventManager, EVENTS_ARGV};
+    use crate::engine::events::EventManager;
     use crate::engine::ipc_v2::{self, CommandOutcome, TaskRunResult, TaskStatus};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
@@ -219,7 +219,7 @@ mod gui {
         let emit: crate::engine::events::EmitFn = Arc::new(move |payload| {
             let _ = emit_app.emit("engine-event", payload);
         });
-        state.events.start_shared(&exe, &EVENTS_ARGV, emit)
+        state.events.start_cursor_shared(&exe, emit)
     }
 
     #[tauri::command]
