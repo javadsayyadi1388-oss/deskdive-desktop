@@ -568,3 +568,54 @@ html.deskdive-notch-window body {
   .notch-expanded { animation: none; }
   .notch-compact, .notch-icon-btn, .notch-action-btn, .notch-send-btn, .notch-stop-btn { transition: none; }
 }
+
+
+/* Session and Daemon control surface */
+.session-controls {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 20px;
+  padding: 18px;
+  border: 1px solid var(--lw-border, rgba(113, 157, 141, .2));
+  border-radius: 18px;
+  background: var(--lw-surface, rgba(22, 34, 36, .72));
+}
+.session-controls-head,
+.session-controls-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.session-controls-head strong { font-size: 15px; }
+.session-controls-head p {
+  margin: 4px 0 0;
+  color: var(--lw-muted, #94A89E);
+  font-size: 12px;
+}
+.session-controls-meta {
+  margin: 0;
+  color: var(--lw-accent, #83DDB7);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.session-controls-actions { flex-wrap: wrap; }
+.session-daemon-logs {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--lw-border, rgba(113, 157, 141, .2));
+  border-radius: 12px;
+  background: #0B1215;
+  color: #BFD1C8;
+  font: 12px/1.6 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notch-icon-btn .is-rotated { transform: rotate(180deg); }
+@media (max-width: 720px) {
+  .session-controls { padding: 14px; }
+  .session-controls-head { align-items: flex-start; }
+  .session-controls-status { flex-wrap: wrap; justify-content: flex-end; }
+}
