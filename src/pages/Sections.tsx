@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
-import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, stopEngineTask, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, runEngineTask, stopEngineTask, openDynamicNotch, redact, redactValue, type ConnectHost } from "../engine/adapter";
 import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
 import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
@@ -9,8 +9,7 @@ import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
-import { openDynamicNotch } from "../engine/adapter";
-import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
+import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
   const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
@@ -47,126 +46,266 @@ function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
 /* ---------------------------------- Home ---------------------------------- */
 export function Home() {
   const { t, connected, probe, history, navigate, setOnboardingOpen, prefs, pushToast } = useApp();
-  const safetyLabel = prefs.safety === "careful"
-    ? t("Careful", "محتاط")
-    : prefs.safety === "faster" ? t("Faster", "سریع‌تر") : t("Balanced", "متعادل");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
+  const [outcome, setOutcome] = useState<EngineTaskOutcome | null>(null);
+  const [sessionId, setSessionId] = useState("");
+  const [sessionStatus, setSessionStatus] = useState<EngineTaskStatus | null>(null);
+  const [resultText, setResultText] = useState("");
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    if (!connected || !busy) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const status = await readEngineTaskStatus();
+        if (active) setSessionStatus(status);
+      } catch {
+        // The task response remains authoritative; a transient status read does
+        // not replace it with a fabricated state.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 1400);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [connected, busy]);
+
+  const openNotch = () => {
+    void openDynamicNotch().catch((error) =>
+      pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
+        error instanceof Error ? error.message : String(error)));
+  };
+
+  const submitTask = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = prompt.trim();
+    if (!text || busyRef.current) return;
+    if (!connected) {
+      pushToast("warning", t("Engine not connected", "موتور متصل نیست"),
+        t("Finish setup before submitting a task.", "پیش از ارسال کار، راه‌اندازی موتور را کامل کنید."));
+      setOnboardingOpen(true);
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setStopPending(false);
+    setOutcome(null);
+    setSessionId("");
+    setSessionStatus(null);
+    setResultText(t("The request is being sent to DeskDive Engine. Waiting for its response…",
+      "درخواست در حال ارسال به موتور DeskDive است؛ منتظر پاسخ آن هستیم…"));
+    try {
+      const result = await runEngineTask(text, prefs.enginePath);
+      setOutcome(result.outcome);
+      setSessionId(result.sessionId);
+      const safeOutput = result.text ? redact(result.text).slice(0, 5000) : "";
+      const failure = result.failure ? redact(JSON.stringify(result.failure)).slice(0, 1800) : "";
+      setResultText(safeOutput || failure || ({
+        completed: t("Engine reported successful completion.", "موتور تکمیل موفق کار را گزارش کرد."),
+        planned: t("Engine returned a plan; no completed action is claimed.", "موتور برنامه‌ای ارائه کرد؛ اجرای کار تأیید نشده است."),
+        applied_unverified: t("Engine applied a change but could not verify its result.", "موتور تغییری اعمال کرد اما نتیجه را تأیید نکرد."),
+        cancelled: t("Engine cancelled the task.", "موتور کار را لغو کرد."),
+        failed: t("Engine reported that the task failed.", "موتور ناموفق بودن کار را گزارش کرد."),
+        stopped: t("Engine stopped the task.", "موتور کار را متوقف کرد."),
+      } satisfies Record<EngineTaskOutcome, string>)[result.outcome]);
+      setPrompt("");
+      void readEngineTaskStatus().then(setSessionStatus).catch(() => undefined);
+    } catch (error) {
+      setOutcome("failed");
+      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 1800);
+      setResultText(message);
+      pushToast("error", t("Task request failed", "درخواست کار ناموفق بود"), message);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setStopPending(false);
+    }
+  };
+
+  const stopTask = async () => {
+    if (!busyRef.current || stopPending) return;
+    setStopPending(true);
+    try {
+      await stopEngineTask();
+      setResultText(t("Stop was sent to DeskDive Engine. Waiting for its final outcome…",
+        "درخواست توقف به موتور ارسال شد؛ منتظر نتیجهٔ نهایی هستیم…"));
+    } catch (error) {
+      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 1200);
+      setStopPending(false);
+      pushToast("error", t("Could not stop the task", "توقف کار ناموفق بود"), message);
+    }
+  };
+
+  const outcomeLabel: Record<EngineTaskOutcome, string> = {
+    completed: t("Completed", "تکمیل شد"),
+    planned: t("Plan returned", "برنامه ارائه شد"),
+    applied_unverified: t("Applied · unverified", "اعمال شد · تأییدنشده"),
+    cancelled: t("Cancelled", "لغو شد"),
+    failed: t("Failed", "ناموفق"),
+    stopped: t("Stopped", "متوقف شد"),
+  };
+  const sessionLabel = sessionStatus
+    ? ({
+        ready: t("Ready", "آماده"),
+        listening: t("Listening", "در حال شنیدن"),
+        running: t("Running", "در حال اجرا"),
+        paused: t("Paused", "مکث‌شده"),
+        editing: t("Editing", "در حال ویرایش"),
+        reviewing: t("Reviewing", "در حال بررسی"),
+        terminated: t("Terminated", "پایان‌یافته"),
+      } satisfies Record<EngineTaskStatus["state"], string>)[sessionStatus.state]
+    : t("Not queried", "هنوز بررسی نشده");
 
   return (
-    <section className="page page-home">
-      <section className="home-hero" aria-labelledby="home-title">
-        <div className="home-hero-copy">
-          <div className="home-kicker">
-            <span className="home-kicker-dot" aria-hidden="true" />
-            {t("YOUR CREATIVE WORKSPACE", "فضای کار خلاقانهٔ تو")}
-          </div>
-          <h1 id="home-title" className="home-title hand">
-            {t("Make room for\ngreat ideas.", "برای ایده‌های بزرگ\nجا باز کن.")}
-          </h1>
-          <p className="home-subtitle">
-            {t("A calmer space to think, build and bring your next idea to life.",
-              "یک فضای آرام و زنده برای فکر کردن، ساختن و جان دادن به ایدهٔ بعدی‌ات.")}
-          </p>
-          <div className="home-hero-engine">
-            <EngineBadge />
-            {connected && probe?.version && <span className="home-engine-version mono" dir="ltr">{probe.version}</span>}
-          </div>
+    <section className="page workspace-home">
+      <header className="workspace-home-heading">
+        <div>
+          <div className="workspace-eyebrow"><span/>DESKDIVE / WORKSPACE 01</div>
+          <h1>{t("Workspace", "فضای کاری")}</h1>
+          <p>{t("A focused surface for real Engine tasks, live context and recent activity.",
+            "محیطی متمرکز برای اجرای واقعی کارها، وضعیت موتور و فعالیت‌های اخیر.")}</p>
         </div>
-
-        <div className={`home-orb-wrap ${connected ? "is-ready" : "is-offline"}`} aria-hidden="true">
-          <span className="home-orbit home-orbit-outer" />
-          <span className="home-orbit home-orbit-inner" />
-          <span className="home-orb-glow" />
-          <span className="home-orb"><span className="home-orb-core" /></span>
-          <span className="home-orb-spark home-orb-spark-a" />
-          <span className="home-orb-spark home-orb-spark-b" />
-          <span className="home-orb-spark home-orb-spark-c" />
-          <span className="home-orb-caption">DESKDIVE / STUDIO</span>
+        <div className="workspace-home-heading-status">
+          <EngineBadge/>
+          {connected && probe?.version && <code dir="ltr">{probe.version}</code>}
         </div>
+      </header>
 
-        <div className="home-command">
-          <div className="home-command-heading">
+      <div className="workspace-home-grid">
+        <section className="workspace-command-surface" aria-labelledby="workspace-command-title">
+          <header className="workspace-surface-heading">
+            <div className="workspace-command-mark"><Icon name="command" size={19}/></div>
             <div>
-              <span className="home-command-eyebrow">{t("DESKDIVE COMMAND CENTER", "مرکز فرمان DeskDive")}</span>
-              <h2>{t("Your desktop, ready for a command.", "دسکتاپت آمادهٔ دریافت فرمان است.")}</h2>
+              <span className="workspace-eyebrow">{t("COMMAND SURFACE", "سطح فرمان")}</span>
+              <h2 id="workspace-command-title">{t("What should DeskDive do?", "DeskDive چه کاری انجام دهد؟")}</h2>
             </div>
-            <span className="home-command-shortcut mono" dir="ltr">Ctrl + Alt + G</span>
-          </div>
-          <p className="home-command-hint">
-            {t("Open the independent Dynamic Notch from anywhere on your desktop. Your request is sent to the local Engine, which keeps control of approvals and safety.",
-              "نوار هوشمند مستقل را از هر جای دسکتاپ باز کن. درخواست به موتور محلی فرستاده می‌شود و تأییدها و ایمنی همچنان در اختیار خود موتور می‌ماند.")}
-          </p>
-        </div>
-      </section>
+            <kbd dir="ltr">Ctrl + Alt + G</kbd>
+          </header>
+          <form onSubmit={submitTask} className="workspace-task-form">
+            <label htmlFor="workspace-task-prompt">{t("Task request", "درخواست کار")}</label>
+            <textarea
+              id="workspace-task-prompt"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              placeholder={t("Describe the task you want the Engine to perform…",
+                "کاری را که می‌خواهی موتور انجام دهد توضیح بده…")}
+              rows={5}
+              maxLength={262144}
+              disabled={busy}
+            />
+            <div className="workspace-task-form-footer">
+              <small>{t("Sent to the local Engine. Its own HUD and approval rules remain in control.",
+                "درخواست به موتور محلی ارسال می‌شود؛ HUD و قوانین تأیید خود موتور برقرار می‌مانند.")}</small>
+              <div>
+                <button type="button" className="btn btn-small btn-ghost" onClick={openNotch}>
+                  <Icon name="panel-top" size={15}/>{t("Open global Notch", "بازکردن نوار سراسری")}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={!prompt.trim() || busy || !connected}>
+                  <Icon name="arrow-up" size={16}/>{busy ? t("Waiting for Engine…", "در انتظار موتور…") : t("Run task", "اجرای کار")}
+                </button>
+              </div>
+            </div>
+          </form>
 
-      <section className="home-metrics" aria-label={t("Workspace overview", "نمای کلی فضای کار")}>
-        <div className="home-metric home-metric-engine">
-          <span className="home-metric-icon"><span className={`orb ${connected ? "orb-ready" : "orb-waiting"}`} /></span>
-          <span className="home-metric-copy">
-            <small>{t("ENGINE STATUS", "وضعیت موتور")}</small>
+          {(busy || outcome || resultText) && (
+            <section className="workspace-task-result" aria-live="polite">
+              <div className="workspace-task-result-head">
+                <strong>{t("Engine response", "پاسخ موتور")}</strong>
+                {busy
+                  ? <Badge tone="warning">{sessionLabel === t("Not queried", "هنوز بررسی نشده")
+                    ? t("Awaiting Engine", "در انتظار موتور") : sessionLabel}</Badge>
+                  : outcome && <Badge tone={outcome === "completed" ? "success" : outcome === "failed" ? "error" : "warning"}>{outcomeLabel[outcome]}</Badge>}
+              </div>
+              {sessionId && <code dir="ltr" className="workspace-session-id">{sessionId}</code>}
+              {resultText && <p dir="auto">{resultText}</p>}
+              {busy && (
+                <button type="button" className="btn btn-small btn-danger" disabled={stopPending} onClick={() => void stopTask()}>
+                  <Icon name="square" size={13}/>
+                  {stopPending ? t("Stop requested…", "درخواست توقف…") : t("Stop task", "توقف کار")}
+                </button>
+              )}
+            </section>
+          )}
+        </section>
+
+        <aside className="workspace-context-stack">
+          <section className="workspace-context-card">
+            <div className="workspace-context-card-heading">
+              <span className="workspace-eyebrow">{t("ENGINE", "موتور")}</span>
+              <Icon name="cpu" size={17}/>
+            </div>
             <strong>{connected ? t("Connected", "متصل") : t("Not connected", "متصل نیست")}</strong>
-          </span>
-          <span className="home-metric-note">{connected ? t("Local engine", "موتور محلی") : t("Setup required", "نیازمند راه‌اندازی")}</span>
-        </div>
-        <div className="home-metric">
-          <span className="home-metric-icon"><Icon name="monitoring" size={17} /></span>
-          <span className="home-metric-copy">
-            <small>{t("RECENT RUNS", "اجراهای اخیر")}</small>
-            <strong>{history.length.toLocaleString(prefs.lang === "fa" ? "fa-IR" : "en-US")}</strong>
-          </span>
-          <span className="home-metric-note">{t("Recorded locally", "ثبت‌شده به‌صورت محلی")}</span>
-        </div>
-        <div className="home-metric">
-          <span className="home-metric-icon"><Icon name="shieldCheck" size={17} /></span>
-          <span className="home-metric-copy">
-            <small>{t("SAFETY PRESET", "پیش‌تنظیم ایمنی")}</small>
-            <strong>{safetyLabel}</strong>
-          </span>
-          <button className="home-metric-action" onClick={() => navigate("system", "safety")}>
-            {t("Adjust", "تغییر")} <Icon name="external" size={14} />
-          </button>
-        </div>
-      </section>
+            <p>{connected
+              ? t("The pinned local Engine is available.", "موتور محلیِ نسخهٔ پین‌شده در دسترس است.")
+              : t("Complete setup to connect the local Engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کنید.")}</p>
+            {probe?.version && <code dir="ltr">{probe.version}</code>}
+            {!connected && <button className="btn btn-small" onClick={() => setOnboardingOpen(true)}>{t("Setup engine", "راه‌اندازی موتور")}</button>}
+          </section>
 
-      <section className="home-lower-grid">
-        <div className="home-panel home-quick-panel">
-          <div className="home-panel-heading">
-            <div>
-              <span className="home-panel-eyebrow">{t("YOUR CONTROL CENTER", "مرکز کنترل تو")}</span>
-              <h2>{t("Quick access", "دسترسی سریع")}</h2>
+          <section className="workspace-context-card">
+            <div className="workspace-context-card-heading">
+              <span className="workspace-eyebrow">{t("SESSION", "نشست")}</span>
+              <Icon name="activity" size={17}/>
             </div>
-            <span className="home-panel-mark"><Icon name="command" size={17} /></span>
-          </div>
-          <div className="home-quick-list">
-            <Row icon="power" title={connected ? t("Engine ready", "موتور آماده است") : t("Connect your engine", "اتصال موتور")}
-              detail={connected
-                ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
-                : t("Finish setup to connect the local engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کن.")}
-              end={connected ? <Badge tone="success">{t("Ready", "آماده")}</Badge>
-                : <button className="btn btn-small btn-primary" onClick={() => setOnboardingOpen(true)}>{t("Setup guide", "راهنما")}</button>} />
-            <Row icon="shieldCheck" title={t("Safety settings", "تنظیمات ایمنی")}
-              detail={prefs.safety === "careful" ? t("Confirm more often", "تأیید بیشتر")
-                : prefs.safety === "faster" ? t("Fewer prompts; risky actions remain guarded", "پرسش کمتر؛ کارهای پرخطر همچنان محافظت می‌شوند")
-                : t("Balanced confirmations", "تأییدهای متعادل")}
-              end={<button className="btn btn-small" onClick={() => navigate("system", "safety")}>{t("Open", "باز کردن")}</button>} />
-            <Row icon="sparkle" title={t("Floating bar", "نوار شناور")}
-              detail={t("Quick access from your desktop · Esc collapses it", "دسترسی سریع از دسکتاپ · با Esc جمع می‌شود")}
-              end={<button className="btn btn-small" onClick={() => void openDynamicNotch().catch((error) =>
-                pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
-                  error instanceof Error ? error.message : String(error)))}>{t("Open", "باز کردن")}</button>} />
-          </div>
-        </div>
+            <strong>{sessionLabel}</strong>
+            <p>{sessionStatus?.pauseCause
+              ? t("Pause reason: ", "علت مکث: ") + sessionStatus.pauseCause
+              : sessionStatus
+                ? t("Status reported by the Engine during the latest task.", "وضعیتی که موتور در جریان آخرین کار گزارش کرده است.")
+                : t("Session status is queried when a task is running; no idle state is assumed.", "وضعیت نشست هنگام اجرای کار از موتور پرسیده می‌شود؛ در حالت بیکار چیزی حدس زده نمی‌شود.")}</p>
+          </section>
 
-        <div className="home-panel home-activity-panel">
-          <div className="home-panel-heading">
+          <section className="workspace-context-card workspace-notch-card">
+            <div className="workspace-context-card-heading">
+              <span className="workspace-eyebrow">{t("GLOBAL COMMAND BAR", "نوار فرمان سراسری")}</span>
+              <Icon name="panel-top" size={17}/>
+            </div>
+            <strong>{t("Dynamic Notch", "نوار هوشمند")}</strong>
+            <p>{t("A separate topmost window that stays outside the main workspace.",
+              "پنجره‌ای مستقل و همیشه‌رو که بیرون از محیط اصلی باقی می‌ماند.")}</p>
+            <button type="button" className="btn btn-small" onClick={openNotch}>{t("Open Notch", "بازکردن نوار")}</button>
+          </section>
+        </aside>
+      </div>
+
+      <div className="workspace-home-bottom">
+        <section className="workspace-home-panel">
+          <div className="workspace-home-panel-heading">
             <div>
-              <span className="home-panel-eyebrow">{t("WHAT HAPPENED", "چه خبر بوده؟")}</span>
+              <span className="workspace-eyebrow">{t("LOCAL DESKTOP COMMANDS", "فرمان‌های محلی دسکتاپ")}</span>
               <h2>{t("Recent activity", "فعالیت اخیر")}</h2>
             </div>
-            <span className="home-panel-mark"><Icon name="clock" size={17} /></span>
+            <button className="btn btn-small btn-ghost" onClick={() => navigate("activity")}>{t("View all", "مشاهدهٔ همه")}</button>
           </div>
-          <RunList runs={history} limit={5} />
-        </div>
-      </section>
+          <RunList runs={history} limit={5}/>
+        </section>
+        <section className="workspace-home-panel">
+          <div className="workspace-home-panel-heading">
+            <div>
+              <span className="workspace-eyebrow">{t("WORKSPACES", "فضاهای کاری")}</span>
+              <h2>{t("Open a workspace", "بازکردن فضای کاری")}</h2>
+            </div>
+          </div>
+          <div className="workspace-shortcut-grid">
+            {([
+              ["live", "monitor", t("Live desktop", "دسکتاپ زنده"), t("Observation and displays", "مشاهده و نمایشگرها")],
+              ["models", "brain-circuit", t("Models & Voice", "مدل‌ها و صدا"), t("Providers and speech", "ارائه‌دهنده‌ها و گفتار")],
+              ["connect", "plug", t("Connections", "اتصالات"), t("Hosts and MCP", "میزبان‌ها و MCP")],
+            ] as const).map(([route, icon, title, detail]) => (
+              <button key={route} className="workspace-shortcut" onClick={() => navigate(route)}>
+                <Icon name={icon} size={18}/>
+                <span><strong>{title}</strong><small>{detail}</small></span>
+                <Icon name="arrow-up-right" size={15}/>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
     </section>
   );
 }
