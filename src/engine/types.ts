@@ -187,3 +187,19 @@ export interface ActivityQuery {
   days: number;
 }
 export interface RecordingRequest { action: "start" | "status" | "stop"; }
+
+export type MemoryAction = "list" | "add" | "forget" | "reload";
+export interface MemoryRequest {
+  action: MemoryAction;
+  entry?: string | null;
+  profile?: Json | null;
+  revision?: Json | null;
+  index?: number | null;
+}
+export interface MemoryResult {
+  action: MemoryAction;
+  profile: Json;
+  revision: Json;
+  entries: string[];
+  durationMs: number;
+}
