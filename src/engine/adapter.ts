@@ -13,6 +13,9 @@ import type {
   EngineSessionControlResult,
   EngineDaemonControlAction,
   EngineDaemonControlResult,
+  ProviderRequest,
+  ManagementResult,
+  CredentialRequest,
   HealthCheck,
   Json,
 } from "./types";
@@ -436,6 +439,28 @@ export async function runEngineTask(prompt: string, configuredPath = ""): Promis
 /** Read the authoritative Engine session state over IPC v2. */
 export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
   return invoke<EngineTaskStatus>("engine_task_status", {});
+}
+
+/** Manage Engine providers through fixed provider CLI operations. */
+export async function manageEngineProvider(
+  request: ProviderRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_provider_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Manage credential metadata and set secrets through stdin inside Rust. */
+export async function manageEngineCredential(
+  request: CredentialRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_credential_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
 }
 
 /** Run a closed, typed Engine daemon action. No free-form argv is accepted. */
