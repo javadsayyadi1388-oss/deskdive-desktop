@@ -136,7 +136,7 @@ export function EngineRuntimeSettingsPanel() {
 
             <section className="runtime-setting-card">
               <div className="runtime-setting-card-heading">
-                <div><Icon name="gauge" size={17}/><strong>{t("Action pacing", "سرعت اقدام")}</strong></div>
+                <div><Icon name="diagnostics" size={17}/><strong>{t("Action pacing", "سرعت اقدام")}</strong></div>
                 {busyField === "pacing" && <span>{t("Saving…", "در حال ذخیره…")}</span>}
               </div>
               <select value={settings.pacing} disabled={Boolean(busyField)}
@@ -150,7 +150,7 @@ export function EngineRuntimeSettingsPanel() {
 
             <section className="runtime-setting-card">
               <div className="runtime-setting-card-heading">
-                <div><Icon name="route" size={17}/><strong>{t("Motion trail", "رد حرکت")}</strong></div>
+                <div><Icon name="arrowRight" size={17}/><strong>{t("Motion trail", "رد حرکت")}</strong></div>
               </div>
               <button className={settings.motion_trail ? "runtime-switch is-on" : "runtime-switch"}
                 disabled={Boolean(busyField)}
@@ -164,7 +164,7 @@ export function EngineRuntimeSettingsPanel() {
 
             <section className="runtime-setting-card">
               <div className="runtime-setting-card-heading">
-                <div><Icon name="layout" size={17}/><strong>{t("HUD style", "ظاهر HUD")}</strong></div>
+                <div><Icon name="panelRight" size={17}/><strong>{t("HUD style", "ظاهر HUD")}</strong></div>
               </div>
               <select value={settings.hud_style} disabled={Boolean(busyField)}
                 onChange={(event) => void apply("hud_style", { hud_style: event.target.value as EngineHudStyle })}>
@@ -177,7 +177,7 @@ export function EngineRuntimeSettingsPanel() {
 
             <section className="runtime-setting-card">
               <div className="runtime-setting-card-heading">
-                <div><Icon name="mapPin" size={17}/><strong>{t("HUD anchor", "جایگاه HUD")}</strong></div>
+                <div><Icon name="monitor" size={17}/><strong>{t("HUD anchor", "جایگاه HUD")}</strong></div>
               </div>
               <select value={settings.hud_anchor} disabled={Boolean(busyField)}
                 onChange={(event) => void apply("hud_anchor", { hud_anchor: event.target.value as EngineHudAnchor })}>
@@ -190,7 +190,7 @@ export function EngineRuntimeSettingsPanel() {
 
             <section className="runtime-setting-card">
               <div className="runtime-setting-card-heading">
-                <div><Icon name="volumeX" size={17}/><strong>{t("Engine mute", "بی‌صداکردن موتور")}</strong></div>
+                <div><Icon name="mic" size={17}/><strong>{t("Engine mute", "بی‌صداکردن موتور")}</strong></div>
               </div>
               <button className={settings.muted ? "runtime-switch is-on" : "runtime-switch"}
                 disabled={Boolean(busyField)}
