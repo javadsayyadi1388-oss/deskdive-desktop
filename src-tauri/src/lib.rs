@@ -39,7 +39,7 @@ pub(crate) mod gui {
     use crate::engine::connect::{run_connect, run_disconnect};
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
-    use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, EngineObservationResult, MemoryActionRequest, MemoryActionResult, SessionControlResult, TaskRunResult, TaskStatus};
+    use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, EngineObservationResult, MemoryActionRequest, MemoryActionResult, RuntimeSettingsPatch, RuntimeSettingsResult, SessionControlResult, TaskRunResult, TaskStatus};
     use crate::engine::management::{self, ActivityQuery, CredentialRequest, ManagementResult, ProviderRequest, RecordingRequest, VoiceRequest};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
@@ -321,6 +321,26 @@ pub(crate) mod gui {
         ipc_v2::memory_manage(request, configured_path).await
     }
 
+    #[tauri::command]
+    pub async fn engine_runtime_settings_get(
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<RuntimeSettingsResult, String> {
+        remember_configured(&state, &configured_path);
+        ipc_v2::runtime_settings_get(configured_path).await
+    }
+
+    #[tauri::command]
+    pub async fn engine_runtime_settings_update(
+        patch: RuntimeSettingsPatch,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<RuntimeSettingsResult, String> {
+        remember_configured(&state, &configured_path);
+        ipc_v2::runtime_settings_update(patch, configured_path).await
+    }
+
+
     /// Capture one explicit desktop frame and metadata through the pinned Engine.
     #[tauri::command]
     pub async fn engine_observe(
@@ -451,6 +471,8 @@ pub(crate) mod gui {
                 engine_provider_manage,
                 engine_credential_manage,
                 engine_memory_manage,
+                engine_runtime_settings_get,
+                engine_runtime_settings_update,
                 engine_observe,
                 engine_activity_query,
                 engine_recording_control,
