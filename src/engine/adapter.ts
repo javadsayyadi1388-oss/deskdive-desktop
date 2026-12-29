@@ -9,6 +9,8 @@ import type {
   EngineRunResult,
   EngineTaskResult,
   EngineTaskStatus,
+  EngineSessionControlAction,
+  EngineSessionControlResult,
   HealthCheck,
   Json,
 } from "./types";
@@ -432,6 +434,11 @@ export async function runEngineTask(prompt: string, configuredPath = ""): Promis
 /** Read the authoritative Engine session state over IPC v2. */
 export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
   return invoke<EngineTaskStatus>("engine_task_status", {});
+}
+
+/** Request an allowlisted Session action; Engine approvals remain authoritative. */
+export async function controlEngineSession(action: EngineSessionControlAction): Promise<EngineSessionControlResult> {
+  return invoke<EngineSessionControlResult>("engine_session_control", { action });
 }
 
 /** Stop the Engine-owned active session operation. */
