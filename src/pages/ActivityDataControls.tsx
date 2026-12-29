@@ -129,8 +129,8 @@ export function ActivityDataControls() {
         <div className="recording-actions">
           <button className="btn btn-small" disabled={loading} onClick={() => void getRecordingStatus()}><Icon name="refresh" size={14}/>{t("Refresh status", "تازه‌سازی وضعیت")}</button>
           {!recordingActive
-            ? <button className="btn btn-small btn-primary" disabled={loading} onClick={startRecording}><Icon name="circle" size={13}/>{t("Start recording", "شروع ضبط")}</button>
-            : <button className="btn btn-small btn-danger" disabled={loading} onClick={stopRecording}><Icon name="square" size={13}/>{t("Stop recording", "توقف ضبط")}</button>}
+            ? <button className="btn btn-small btn-primary" disabled={loading} onClick={startRecording}><Icon name="mic" size={13}/>{t("Start recording", "شروع ضبط")}</button>
+            : <button className="btn btn-small btn-danger" disabled={loading} onClick={stopRecording}><Icon name="stop" size={13}/>{t("Stop recording", "توقف ضبط")}</button>}
         </div>
       )}
       <pre className="activity-data-output" dir="auto">{tab === "history" ? history || t("Load Engine history to see returned events and sessions.", "برای مشاهده نشست‌ها و رویدادها، تاریخچه موتور را دریافت کنید.") : tab === "usage" ? usage || t("Load Engine usage to see the metrics actually reported by the Engine.", "برای مشاهده آمار گزارش‌شده توسط موتور، داده مصرف را دریافت کنید.") : recording || t("The Engine has not returned recording status yet.", "موتور هنوز وضعیت ضبط را برنگردانده است.")}</pre>
