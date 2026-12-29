@@ -19,9 +19,9 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 |---|---|---|---|
 | Version, help, self-check | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Fixed allowlist probes `--version`, `--help`, `self-check`. |
 | Doctor and route diagnostics | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | `doctor --json` / `--auth` exposed; real Windows schema/values still need manual verification. |
-| Task / foreground agent | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine v2 has negotiated `ShellRequest::Start/Read/Cancel`; current FloatingBar explicitly says it does not send requests. |
-| Daemon | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine provides status/start/stop/run/logs; no Desktop bridge. |
-| Session | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine provides status/pause/resume/stop/reset; local physical resume rules must remain authoritative. |
+| Task / foreground agent | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | A first Windows-only `PromptWithReport` IPC v2 bridge is implemented on the feature branch with real result/status/stop commands. CI and manual Windows verification are pending; request-ID `shell_v1` Start/Read/Cancel is not yet exposed. |
+| Daemon | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Task bridge can start the resident daemon via a fixed `daemon start` invocation if the IPC endpoint is unavailable; full status/start/stop/logs controls remain missing. |
+| Session | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Read-only Session status and Engine Stop are wired for the first Windows Task path; Pause/Resume/Reset and full reconnect lifecycle remain missing. CI/manual verification pending. |
 | Event ingestion | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Current EventManager treats `events --jsonl` as a persistent stream. Engine v0.5.2 returns one-shot cursor batches; default off. |
 | Live observation | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine v2 Observe / MCP APIs exist; Desktop does not consume image/viewport IPC. |
 | Pointer / action / Guide | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine exposes guarded actions, release, wait, verify and annotation; Desktop has no safe typed integration. |
@@ -38,8 +38,8 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 | Safety and review | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Engine owns Confirm, policy, app exclusions and physical takeover. Desktop must not duplicate or bypass those controls. |
 | Runtime settings | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine v2 exposes bounded RuntimeSettingsPatch; current prefs commands are UI-local preferences. |
 | Safety policy editing | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Policy is in config v1 and requires restart; it is not a generic live toggle API. |
-| Workspace redesign | N/A | `DESKTOP_BRIDGE_MISSING` | Existing navigation/Home still need conversion to Spatial Workbench. |
-| Independent top-center Notch | N/A | `DESKTOP_PARTIAL` | Separate Tauri bar window exists, but baseline is bottom-center, 560×180, and the Home also embeds the bar. |
+| Workspace redesign | N/A | `DESKTOP_BRIDGE_MISSING` | Existing main navigation/sidebar still need conversion to Spatial Workbench. Home no longer duplicates the floating Task composer. |
+| Independent top-center Notch | N/A | `DESKTOP_PARTIAL` | Feature branch moves the separate Tauri window to top-center, adds compact/expanded/working sizes and removes Home duplication. Multi-monitor selection, fullscreen policy, focus verification and CI/manual tests remain. |
 | Retro Digital Design System | N/A | `DESKTOP_BRIDGE_MISSING` | A consistent restrained visual system is not yet complete. |
 | Command Palette / motion | N/A | `DESKTOP_BRIDGE_MISSING` | Keyboard workflow and motion system issue remains open. |
 
