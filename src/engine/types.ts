@@ -93,6 +93,7 @@ export type EngineTaskOutcome =
 
 export interface EngineTaskResult {
   outcome: EngineTaskOutcome;
+  sessionId: string;
   text: string | null;
   failure: Json | null;
   durationMs: number;
