@@ -171,11 +171,13 @@ Contract details the frontend depends on:
   code and keep it stable.
 - Engine-not-found signaling: if the executable cannot be found or started,
   return `ok: false`, `code: null`, and include the literal marker
-  `ENGINE_NOT_FOUND` in `stderr`. The frontend maps
-  (`/ENGINE_NOT_FOUND/i` in stderr **or** `code === null`) to phase
-  `not-found`; any other failure maps to phase `error`. Do not reject the
-  invoke promise for ordinary engine failures — rejection is reserved for
-  bridge-level failures and surfaces as `BRIDGE_ERROR`.
+  `ENGINE_NOT_FOUND` in `stderr`. The frontend uses this explicit marker
+  to classify `not-found`; a null exit code without that marker is an
+  execution error (including timeout), not proof that the engine is absent.
+  Do not reject the invoke promise for ordinary engine failures — rejection
+  is reserved for bridge-level failures and surfaces as `BRIDGE_ERROR`.
+- Timeout signaling: return `timedOut: true`, `code: null`, and include
+  `ENGINE_TIMEOUT` in stderr. The UI reports a timeout-specific error.
 - Executable path reporting: on a successful `probe`, the backend should
   include a line `DeskDive at <absolute path>` in `stderr` (preferred) or
   `stdout`. The frontend extracts the path with `/DeskDive at ([^\r\n]+)/i`
@@ -270,7 +272,6 @@ Thrown as `EngineError` with an `AppErrorShape`
   paths, timeout/kill, output caps, event start/stop without process leaks.
 - Windows manual QA: `docs/windows-checklist.md`.
 
-Known pinned limitations (see tests): `parseHelpCommands` currently misses
-two-letter commands such as `ui` (regex requires ≥ 3 characters), and
-`parseVersion` drops `+build` metadata after a prerelease tag. Both are
-display-only; fix in `adapter.ts` together with the pinned expectations.
+Parser regression coverage includes two-letter help commands and semantic
+version build metadata. Keep these expectations pinned in
+`tests/adapter.test.ts` when changing the parser.
