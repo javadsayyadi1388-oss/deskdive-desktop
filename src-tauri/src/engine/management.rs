@@ -78,6 +78,43 @@ fn safe_text(value: &str, field: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn is_sensitive_management_key(key: &str) -> bool {
+    let normalized: String = key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    matches!(
+        normalized.as_str(),
+        "apikey"
+            | "apikeyvalue"
+            | "accesstoken"
+            | "refreshtoken"
+            | "token"
+            | "bearertoken"
+            | "password"
+            | "passwd"
+            | "secret"
+            | "secretkey"
+            | "secretvalue"
+            | "clientsecret"
+            | "authorization"
+            | "authheader"
+            | "authorizationheader"
+            | "privatekey"
+            | "credentialvalue"
+    )
+}
+
+fn has_sensitive_url_query(value: &str) -> bool {
+    let Some((_, query)) = value.split_once('?') else { return false; };
+    let query = query.split('#').next().unwrap_or(query);
+    query.split('&').any(|pair| {
+        let key = pair.split('=').next().unwrap_or(pair);
+        is_sensitive_management_key(key)
+    })
+}
+
 fn validate_provider_fields(fields: &ProviderFields) -> Result<(), String> {
     if let Some(value) = &fields.kind {
         safe_text(value, "provider kind", 48)?;
@@ -87,11 +124,14 @@ fn validate_provider_fields(fields: &ProviderFields) -> Result<(), String> {
     }
     if let Some(value) = &fields.endpoint {
         safe_text(value, "provider endpoint", 1024)?;
-        // Do not accept credentials embedded in URL user-info.
+        // Secrets belong in named Engine credentials, not URL user-info or query strings.
         if value.contains('@') && value.split_once("://").is_some_and(|(_, rest)| {
             rest.split('/').next().is_some_and(|authority| authority.contains('@'))
         }) {
             return Err("Provider endpoints must not contain embedded usernames or passwords; use a named Engine credential.".into());
+        }
+        if has_sensitive_url_query(value) {
+            return Err("Provider endpoints must not contain secret query parameters; use a named Engine credential.".into());
         }
     }
     if let Some(value) = &fields.model {
@@ -110,20 +150,52 @@ fn validate_provider_fields(fields: &ProviderFields) -> Result<(), String> {
     Ok(())
 }
 
+fn redact_url_query(value: &str) -> String {
+    let Some((base, query_and_fragment)) = value.split_once('?') else {
+        return value.to_string();
+    };
+    let (query, fragment) = match query_and_fragment.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (query_and_fragment, None),
+    };
+    let sanitized = query
+        .split('&')
+        .map(|pair| {
+            let key = pair.split('=').next().unwrap_or(pair);
+            if is_sensitive_management_key(key) {
+                format!("{key}=[REDACTED]")
+            } else {
+                pair.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    match fragment {
+        Some(fragment) => format!("{base}?{sanitized}#{fragment}"),
+        None => format!("{base}?{sanitized}"),
+    }
+}
+
 fn redact_url_userinfo(value: &str) -> String {
-    let Some((scheme, rest)) = value.split_once("://") else { return value.to_string(); };
-    let authority_end = rest.find(|ch| matches!(ch, '/' | '?' | '#')).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let Some(at) = authority.rfind('@') else { return value.to_string(); };
-    format!("{scheme}://[REDACTED]@{}{}", &authority[at + 1..], &rest[authority_end..])
+    let with_userinfo_redacted = if let Some((scheme, rest)) = value.split_once("://") {
+        let authority_end = rest.find(|ch| matches!(ch, '/' | '?' | '#')).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if let Some(at) = authority.rfind('@') {
+            format!("{scheme}://[REDACTED]@{}{}", &authority[at + 1..], &rest[authority_end..])
+        } else {
+            value.to_string()
+        }
+    } else {
+        value.to_string()
+    };
+    redact_url_query(&with_userinfo_redacted)
 }
 
 fn sanitize_management_value(value: &mut Value) {
     match value {
         Value::Object(object) => {
             for (key, item) in object.iter_mut() {
-                let key = key.to_ascii_lowercase();
-                if matches!(key.as_str(), "api_key" | "api_key_value" | "access_token" | "refresh_token" | "token" | "password" | "secret" | "authorization" | "auth_header") {
+                if is_sensitive_management_key(key) {
                     *item = Value::String("[REDACTED]".into());
                 } else {
                     sanitize_management_value(item);
@@ -397,19 +469,42 @@ mod tests {
     }
 
     #[test]
-    fn management_payload_redacts_secret_fields_and_url_userinfo() {
+    fn provider_validation_rejects_secret_query_parameters() {
+        let fields = ProviderFields {
+            kind: Some("openai-compatible".into()),
+            protocol: None,
+            endpoint: Some("https://example.com/v1?api_key=not-for-urls".into()),
+            model: Some("model".into()),
+            api_key_env: None,
+            credential_name: Some("remote_key".into()),
+            thinking: None,
+        };
+        assert!(validate_provider_fields(&fields).is_err());
+    }
+
+    #[test]
+    fn management_payload_redacts_secret_fields_and_url_credentials() {
         let mut value = serde_json::json!({
             "providers": { "remote": {
-                "endpoint": "https://user:pass@example.com/v1",
+                "endpoint": "https://user:pass@example.com/v1?api_key=do-not-leak&region=eu&client-secret=also-secret",
                 "api_key_env": "OPENAI_API_KEY",
-                "credential_name": "openai_token"
+                "credential_name": "openai_token",
+                "clientSecret": "camel-case-secret",
+                "private-key": "private-key-secret",
+                "display_name": "Remote"
             }},
             "authorization": "Bearer do-not-leak"
         });
         sanitize_management_value(&mut value);
-        assert_eq!(value["providers"]["remote"]["endpoint"], "https://[REDACTED]@example.com/v1");
+        assert_eq!(
+            value["providers"]["remote"]["endpoint"],
+            "https://[REDACTED]@example.com/v1?api_key=[REDACTED]&region=eu&client-secret=[REDACTED]"
+        );
         assert_eq!(value["providers"]["remote"]["api_key_env"], "OPENAI_API_KEY");
         assert_eq!(value["providers"]["remote"]["credential_name"], "openai_token");
+        assert_eq!(value["providers"]["remote"]["clientSecret"], "[REDACTED]");
+        assert_eq!(value["providers"]["remote"]["private-key"], "[REDACTED]");
+        assert_eq!(value["providers"]["remote"]["display_name"], "Remote");
         assert_eq!(value["authorization"], "[REDACTED]");
     }
 }
