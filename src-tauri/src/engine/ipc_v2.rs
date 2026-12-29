@@ -19,6 +19,12 @@ const TASK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(15);
 const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(8);
 
+fn is_missing_daemon_pipe(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+        || error.raw_os_error().is_some_and(|code| matches!(code, 2 | 3))
+}
+
+
 #[derive(Serialize)]
 struct WireRequest<'a> {
     protocol_version: u32,
@@ -370,7 +376,13 @@ mod windows_transport {
         if payload.len() > MAX_REQUEST_BYTES {
             return Err("IPC request exceeds the 1 MiB Engine limit".into());
         }
-        let mut pipe = connect().await.map_err(|error| format!("DeskDive daemon pipe unavailable: {error}"))?;
+        let mut pipe = connect().await.map_err(|error| {
+            if is_missing_daemon_pipe(&error) {
+                format!("PIPE_NOT_RUNNING: {error}")
+            } else {
+                format!("DeskDive IPC connection rejected: {error}")
+            }
+        })?;
         let io = async {
             pipe.write_all(&(payload.len() as u32).to_be_bytes()).await?;
             pipe.write_all(&payload).await?;
@@ -416,8 +428,14 @@ async fn read_status() -> Result<CurrentStatus, String> {
 }
 
 async fn ensure_daemon(executable: &Path) -> Result<CurrentStatus, String> {
-    if let Ok(status) = read_status().await {
-        return Ok(status);
+    match read_status().await {
+        Ok(status) => return Ok(status),
+        Err(error) if error.starts_with("PIPE_NOT_RUNNING:") => {}
+        Err(error) => {
+            return Err(format!(
+                "DeskDive IPC status check failed; refusing automatic daemon startup: {error}"
+            ));
+        }
     }
 
     let path = executable.to_path_buf();
@@ -780,6 +798,14 @@ mod tests {
         for (actual, expected) in requests {
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn only_a_missing_pipe_allows_automatic_daemon_startup() {
+        assert!(is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::NotFound)));
+        assert!(is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::ConnectionRefused)));
+        assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::InvalidData)));
     }
 
     #[test]
