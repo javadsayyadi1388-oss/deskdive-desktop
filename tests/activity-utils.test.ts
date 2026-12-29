@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { filterHistoryRecords, paginateItems } from "../src/pages/activity-utils";
+import {
+  filterHistoryRecords,
+  paginateItems,
+  recordingStatusRecord,
+  reportedRecordingActive,
+} from "../src/pages/activity-utils";
 
 const records = Array.from({ length: 45 }, (_, index) => ({
   state: index % 2 === 0 ? "completed" : "failed",
@@ -38,5 +43,30 @@ describe("paginateItems", () => {
 
   it("returns an empty page beyond the available records", () => {
     expect(paginateItems(records, 10, 20)).toEqual([]);
+  });
+});
+
+
+describe("Engine recording status", () => {
+  it("unwraps the v0.5.2 recording response", () => {
+    expect(recordingStatusRecord({ recording: { state: "recording", elapsed_secs: 12 } }))
+      .toEqual({ state: "recording", elapsed_secs: 12 });
+  });
+
+  it("treats recording, protected-paused and stopping as active", () => {
+    for (const state of ["recording", "protected_paused", "stopping"]) {
+      expect(reportedRecordingActive({ recording: { state } })).toBe(true);
+    }
+  });
+
+  it("treats idle as inactive and unknown states as unknown", () => {
+    expect(reportedRecordingActive({ recording: { state: "idle" } })).toBe(false);
+    expect(reportedRecordingActive({ recording: { state: "unavailable" } })).toBeNull();
+    expect(reportedRecordingActive({})).toBeNull();
+  });
+
+  it("honors explicit booleans without guessing", () => {
+    expect(reportedRecordingActive({ recording: { active: true } })).toBe(true);
+    expect(reportedRecordingActive({ status: { recording: false } })).toBe(false);
   });
 });
