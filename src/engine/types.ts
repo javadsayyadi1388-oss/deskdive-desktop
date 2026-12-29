@@ -187,6 +187,7 @@ export interface ActivityQuery {
   days: number;
 }
 export interface RecordingRequest { action: "start" | "status" | "stop"; }
+export interface VoiceRequest { action: "list" | "test"; device?: string | null; }
 
 export type MemoryAction = "list" | "add" | "forget" | "reload";
 export interface MemoryRequest {
