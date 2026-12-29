@@ -293,7 +293,8 @@ export function Live() {
 
 /* ------------------------------ Models & Voice ----------------------------- */
 const ROLE_LABELS: Record<string, [string, string]> = {
-  brain: ["Brain — decides what to do", "مغز — تصمیم می‌گیرد چه کند"],
+  brain: ["Brain — plans and decides", "مغز — برنامه‌ریزی و تصمیم‌گیری"],
+  decide: ["Decide — selects the next action", "تصمیم — انتخاب اقدام بعدی"],
   motor: ["Motor — moves and clicks", "حرکت — جابه‌جا می‌شود و کلیک می‌کند"],
   verify: ["Verify — checks the result", "تأیید — نتیجه را بررسی می‌کند"],
   speech: ["Speech — voice in and out", "گفتار — صدای ورودی و خروجی"],
@@ -370,8 +371,8 @@ export function ModelsVoice() {
               );
             })}
           </div>
-          <p className="hint">{t("As reported by the engine. Model choice and API keys are managed by the engine, never stored in this window.",
-            "همان‌طور که موتور گزارش داده. انتخاب مدل و کلیدها با موتور است و هرگز در این پنجره ذخیره نمی‌شود.")}</p>
+          <p className="hint">{t("Provider routing and credentials are managed through the Engine-backed tabs; this list shows the doctor report.",
+            "مسیر ارائه‌دهنده‌ها و اعتبارنامه‌ها از تب‌های متصل به موتور مدیریت می‌شوند؛ این فهرست گزارش doctor را نشان می‌دهد.")}</p>
           <div className="btn-row">
             <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor_auth"); setBusy(false); }}>
               <Icon name="refresh" size={15} />{t("Test connections (doctor --auth)", "تست اتصال‌ها (doctor --auth)")}
