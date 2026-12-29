@@ -42,6 +42,15 @@ struct CurrentReply {
 #[derive(Deserialize)]
 struct CurrentStatus {
     instance: Option<InstanceMetadata>,
+    session: SessionStatusProjection,
+}
+
+#[derive(Deserialize)]
+struct SessionStatusProjection {
+    session_id: String,
+    state: EngineSessionState,
+    #[serde(default)]
+    pause_cause: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +76,18 @@ enum EngineResponse {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum EngineSessionState {
+    Ready,
+    Listening,
+    Running,
+    Paused,
+    Editing,
+    Reviewing,
+    Terminated,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CommandOutcome {
     Completed,
     Planned,
@@ -80,9 +101,18 @@ pub enum CommandOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct TaskRunResult {
     pub outcome: CommandOutcome,
+    pub session_id: String,
     pub text: Option<String>,
     pub failure: Option<Value>,
     pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStatus {
+    pub session_id: String,
+    pub state: EngineSessionState,
+    pub pause_cause: Option<String>,
 }
 
 #[cfg(windows)]
@@ -223,20 +253,20 @@ async fn exchange(_request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
     Err("Engine IPC v2 Desktop bridge is currently implemented for Windows only".into())
 }
 
-async fn read_instance() -> Result<InstanceMetadata, String> {
+async fn read_status() -> Result<CurrentStatus, String> {
     let bytes = exchange(EngineRequest::StatusCurrent).await?;
     let reply: CurrentReply = rmp_serde::from_slice(&bytes)
         .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))?;
-    let instance = reply.status.instance.ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
+    let instance = reply.status.instance.as_ref().ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
     if instance.protocol_version != IPC_PROTOCOL_VERSION {
         return Err(format!("DeskDive IPC protocol mismatch: expected v{IPC_PROTOCOL_VERSION}, received v{}", instance.protocol_version));
     }
-    Ok(instance)
+    Ok(reply.status)
 }
 
-async fn ensure_daemon(executable: &Path) -> Result<InstanceMetadata, String> {
-    if let Ok(instance) = read_instance().await {
-        return Ok(instance);
+async fn ensure_daemon(executable: &Path) -> Result<CurrentStatus, String> {
+    if let Ok(status) = read_status().await {
+        return Ok(status);
     }
 
     let path = executable.to_path_buf();
@@ -249,8 +279,8 @@ async fn ensure_daemon(executable: &Path) -> Result<InstanceMetadata, String> {
 
     let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
     loop {
-        if let Ok(instance) = read_instance().await {
-            return Ok(instance);
+        if let Ok(status) = read_status().await {
+            return Ok(status);
         }
         if tokio::time::Instant::now() >= deadline {
             return Err("DeskDive daemon did not become ready after daemon start".into());
@@ -280,7 +310,9 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
     }
 
     let started = Instant::now();
-    let instance = ensure_daemon(&executable).await?;
+    let status = ensure_daemon(&executable).await?;
+    let instance = status.instance.ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
+    let session_id = status.session.session_id;
     let response = exchange(EngineRequest::PromptWithReport { text: &prompt, nonce: instance.nonce }).await?;
     let result: EngineResponse = rmp_serde::from_slice(&response)
         .map_err(|error| format!("Invalid DeskDive task response: {error}"))?;
@@ -288,6 +320,7 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
     match result {
         EngineResponse::PromptReport { outcome, failure, text } => Ok(TaskRunResult {
             outcome,
+            session_id,
             text,
             failure,
             duration_ms: started.elapsed().as_millis() as u64,
@@ -296,6 +329,19 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
         EngineResponse::Busy { owner } => Err(format!("DeskDive is busy (owner: {owner}). Finish or stop the active operation first.")),
         EngineResponse::Accepted => Err("DeskDive returned an unexpected acknowledgement for a task request.".into()),
     }
+}
+
+
+
+/// Read the daemon-owned session state. This is a status snapshot, not an
+/// estimated progress signal.
+pub async fn status() -> Result<TaskStatus, String> {
+    let current = read_status().await?;
+    Ok(TaskStatus {
+        session_id: current.session.session_id,
+        state: current.session.state,
+        pause_cause: current.session.pause_cause,
+    })
 }
 
 /// Stop the current Engine-owned session operation. The Engine retains control
