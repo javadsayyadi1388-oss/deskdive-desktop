@@ -8,6 +8,7 @@ import { ROUTE_META, tabParam, type Route } from "../routes";
 import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
+import { MemoryManagement } from "./MemoryManagement";
 import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
@@ -636,21 +637,7 @@ export function Activity() {
           <span className="sr-only">{lang}</span>
         </div>
       )}
-      {tab === "memory" && (
-        <div>
-          <EmptyState title={t("Engine Memory is not integrated yet", "مدیریت حافظهٔ موتور هنوز متصل نشده است")}
-            body={connected
-              ? t("DeskDive Engine v0.5.2 supports Memory through CLI and IPC v2. This Desktop window does not yet expose the typed Memory bridge, so no Engine memory is being read or changed here.",
-                  "موتور DeskDive نسخهٔ ۰٫۵٫۲ از طریق CLI و IPC v2 قابلیت مدیریت حافظه دارد؛ اما رابط Desktop هنوز Bridge نوع‌دار آن را پیاده نکرده است. بنابراین در این بخش هیچ دادهٔ حافظه‌ای خوانده یا تغییر داده نمی‌شود.")
-              : t("Connect the pinned Engine first. Its Memory API exists, but Desktop integration is still pending.",
-                  "ابتدا موتور پین‌شده را متصل کنید. API حافظه در خود موتور وجود دارد، اما اتصال آن به Desktop هنوز انجام نشده است.")} />
-          <div className="list">
-            <Row icon="lock" title={t("What this window stores", "این پنجره چه نگه می‌دارد")}
-              detail={t("Only interface preferences (language, theme, engine path, pointer style) in local storage. No API keys, no screen content.",
-                "فقط تنظیمات رابط (زبان، پوسته، مسیر موتور، سبک اشاره‌گر) در حافظهٔ محلی. نه کلید API، نه محتوای صفحه.")} />
-          </div>
-        </div>
-      )}
+      {tab === "memory" && <MemoryManagement />}
     </section>
   );
 }
