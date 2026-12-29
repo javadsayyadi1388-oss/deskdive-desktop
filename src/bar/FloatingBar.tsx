@@ -48,6 +48,7 @@ export default function FloatingBar() {
   const [resultText, setResultText] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [muted, setMuted] = useState(false);
+  const [recordingIndicator, setRecordingIndicator] = useState<boolean | null>(false);
   const [monitors, setMonitors] = useState<BarMonitorInfo[]>([]);
   const [selectedMonitorId, setSelectedMonitorId] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -133,6 +134,9 @@ export default function FloatingBar() {
           setState("error");
           setResultText(t("The Engine task failed. Check the message below.", "اجرای کار ناموفق بود. پیام خطا را بررسی کنید."));
         }
+      }),
+      api.event.listen<{ active: boolean | null }>("engine-recording-state", ({ payload }) => {
+        setRecordingIndicator(payload.active);
       }),
     ]).then((stops) => {
       if (mounted) unlisteners.push(...stops);
@@ -315,6 +319,15 @@ export default function FloatingBar() {
           <span className="notch-divider" />
           <span className={cx("notch-status-dot", "is-" + state)} />
           <span className="notch-status">{labels[state]}</span>
+          {recordingIndicator !== false && (
+            <span
+              className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
+              role="status"
+              title={recordingIndicator === true
+                ? t("Engine recording is active", "ضبط موتور فعال است")
+                : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
+            ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
+          )}
           <Icon name="chevronDown" size={15} />
         </button>
       </div>
@@ -330,6 +343,15 @@ export default function FloatingBar() {
             <strong className="notch-brand">DeskDive</strong>
             <span className={cx("notch-status-dot", "is-" + state)} />
             <span className="notch-status">{labels[state]}</span>
+            {recordingIndicator !== false && (
+              <span
+                className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
+                role="status"
+                title={recordingIndicator === true
+                  ? t("Engine recording is active", "ضبط موتور فعال است")
+                  : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
+              ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
+            )}
           </div>
           <div className="notch-header-actions">
             {monitors.length > 1 && (
