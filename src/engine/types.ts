@@ -203,3 +203,40 @@ export interface MemoryResult {
   entries: string[];
   durationMs: number;
 }
+
+export interface EngineRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface EngineMonitorInfo {
+  id: string;
+  bounds: EngineRect;
+  scaleFactor: number;
+  primary: boolean;
+  workArea: EngineRect | null;
+}
+export interface EngineWindowInfo {
+  id: string;
+  title: string;
+  app: string | null;
+  editable: boolean | null;
+  bounds: EngineRect | null;
+}
+export interface EnginePointerState {
+  point: { x: number; y: number };
+  left: boolean;
+  right: boolean;
+  scroll: number;
+}
+export interface EngineObservationResult {
+  observationId: number;
+  bounds: EngineRect;
+  imageDataUrl: string;
+  monitors: EngineMonitorInfo[];
+  activeWindow: EngineWindowInfo | null;
+  pointer: EnginePointerState | null;
+  capturedAtMs: number;
+  durationMs: number;
+}
