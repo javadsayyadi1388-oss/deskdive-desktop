@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import FloatingBar from "./bar/FloatingBar";
-import { Sidebar, TopBar } from "./components/shell";
+import { ContextInspector, TopBar, WorkspaceDock } from "./components/shell";
 import { ConfirmDialog, ToastViewport } from "./components/ui";
 import Onboarding from "./onboarding/Onboarding";
 import { Activity, Connect, Home, Live, ModelsVoice, System } from "./pages/Sections";
@@ -9,21 +9,21 @@ import { useApp } from "./state/AppState";
 const PAGES = { home: Home, live: Live, models: ModelsVoice, activity: Activity, connect: Connect, system: System };
 
 export default function App() {
-  const { route, onboardingOpen, mobileNavOpen, setMobileNavOpen, refreshEngine, navigate } = useApp();
+  const { route, onboardingOpen, refreshEngine, navigate } = useApp();
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key === ",") { e.preventDefault(); navigate("system", "settings"); }
-      if (mod && e.key.toLowerCase() === "r") { e.preventDefault(); void refreshEngine(); }
-      if (e.key === "Escape" && mobileNavOpen) setMobileNavOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
+      if (mod && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
+      if (event.key === "Escape") setInspectorOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mobileNavOpen, navigate, refreshEngine, setMobileNavOpen]);
+  }, [navigate, refreshEngine]);
 
-  // The floating bar is its own route: the Tauri bar window loads #/bar,
-  // and it is demo-able in the browser at the same hash.
+  // The Dynamic Notch is a separate Tauri webview window at #/bar.
   if (route === "bar") {
     return (
       <>
@@ -35,17 +35,20 @@ export default function App() {
 
   const Page = PAGES[route];
   return (
-    <div className="shell">
-      <Sidebar />
-      {mobileNavOpen && (
-        <div className="scrim" style={{ zIndex: 20 }} onClick={() => setMobileNavOpen(false)} aria-hidden="true" />
-      )}
-      <div className="shell-main">
-        <TopBar />
-        <main className="content" id="main">
+    <div className="workbench-shell">
+      <div className="workbench-main">
+        <TopBar onOpenInspector={() => setInspectorOpen((open) => !open)} />
+        <main className="content workbench-content" id="main">
           <Page />
         </main>
+        <WorkspaceDock />
       </div>
+      {inspectorOpen && (
+        <>
+          <button className="inspector-scrim" aria-label="Close inspector" onClick={() => setInspectorOpen(false)} />
+          <ContextInspector onClose={() => setInspectorOpen(false)} />
+        </>
+      )}
       {onboardingOpen && <Onboarding />}
       <ConfirmDialog />
       <ToastViewport />
