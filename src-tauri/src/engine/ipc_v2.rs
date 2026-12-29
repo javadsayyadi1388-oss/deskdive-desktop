@@ -455,6 +455,7 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
         EngineResponse::Error { code, message } => Err(format!("DeskDive rejected the task ({code}): {message}")),
         EngineResponse::Busy { owner } => Err(format!("DeskDive is busy (owner: {owner}). Finish or stop the active operation first.")),
         EngineResponse::Accepted => Err("DeskDive returned an unexpected acknowledgement for a task request.".into()),
+        _ => Err("DeskDive returned an unexpected IPC response for PromptWithReport.".into()),
     }
 }
 
