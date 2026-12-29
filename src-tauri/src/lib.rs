@@ -204,6 +204,7 @@ mod gui {
             .setup(|app| {
                 tray::setup(app.handle())?;
                 bar::register_shortcut(app.handle());
+                bar::show_bar_idle(app.handle());
                 Ok(())
             })
             .on_window_event(|window, event| {
