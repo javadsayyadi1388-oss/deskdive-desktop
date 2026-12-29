@@ -1,23 +1,25 @@
 //! DeskDive Desktop — Rust backend (Tauri 2).
 //!
-//! IPC contract (exact; see `src/engine/adapter.ts`):
-//! - `invoke("engine_run", { kind, configuredPath })`,
-//!   kind ∈ probe|help|doctor|doctor_auth|self_check
-//! - `invoke("engine_connect", { host, configuredPath })`,
-//!   host ∈ claude-code|codex|opencode|cursor|antigravity|github-copilot
-//! - both return `{ kind, ok, code, stdout, stderr, durationMs, timedOut }`
-//! - `invoke("start_events", {})` / `invoke("stop_events", {})`; the
-//!   backend emits `engine-event` with `{ line }` per line of
-//!   `deskdive events --jsonl` and `{ line: "", done: true, error? }` at
-//!   the end. `start_events` takes no path (per the contract), so it uses
-//!   the last `configuredPath` seen by engine_run/engine_connect, then the
-//!   `enginePath` pref, then standard discovery.
-//! - `invoke("prefs_get", {})` / `invoke("prefs_set", { prefs })` for UI
-//!   preferences (no secrets; see prefs.rs).
+//! Renderer-to-native calls use the typed Tauri command surface registered in
+//! `gui::run`. The bridge is deliberately split into:
+//! - Closed CLI allowlists for version/help/doctor/self-check and the six
+//!   supported host connect/disconnect operations.
+//! - Typed Engine operations for Task, Session, Daemon, Observation, runtime
+//!   settings, Provider/Credential, Memory, Voice, Activity and Recording.
+//! - UI-only preferences (`prefs_get` / `prefs_set`); credentials and other
+//!   secrets are never persisted in frontend preferences.
 //!
-//! The frontend talks through `window.__TAURI__`, so `tauri.conf.json`
-//! sets `app.withGlobalTauri = true`.
-
+//! The pinned Engine baseline is v0.5.2. Its local IPC v2 client uses bounded
+//! MessagePack frames and validates the current-user Windows named-pipe owner
+//! before sending private prompt content. This native IPC transport is
+//! implemented on Windows only; other platforms return an explicit
+//! unsupported-transport error rather than simulating Engine functionality.
+//!
+//! Session events use bounded cursor batches (the Engine's one-shot
+//! `events --jsonl --after N` contract), not a long-lived CLI stdout stream.
+//! Events are emitted to the renderer as `engine-event` payloads.
+//!
+//! `tauri.conf.json` enables `app.withGlobalTauri` for the renderer bridge.
 pub mod engine;
 pub mod prefs;
 
