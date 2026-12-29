@@ -203,10 +203,10 @@ export function Home() {
                 "درخواست به موتور محلی ارسال می‌شود؛ HUD و قوانین تأیید خود موتور برقرار می‌مانند.")}</small>
               <div>
                 <button type="button" className="btn btn-small btn-ghost" onClick={openNotch}>
-                  <Icon name="panel-top" size={15}/>{t("Open global Notch", "بازکردن نوار سراسری")}
+                  <Icon name="panelRight" size={15}/>{t("Open global Notch", "بازکردن نوار سراسری")}
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={!prompt.trim() || busy || !connected}>
-                  <Icon name="arrow-up" size={16}/>{busy ? t("Waiting for Engine…", "در انتظار موتور…") : t("Run task", "اجرای کار")}
+                  <Icon name="send" size={16}/>{busy ? t("Waiting for Engine…", "در انتظار موتور…") : t("Run task", "اجرای کار")}
                 </button>
               </div>
             </div>
@@ -225,7 +225,7 @@ export function Home() {
               {resultText && <p dir="auto">{resultText}</p>}
               {busy && (
                 <button type="button" className="btn btn-small btn-danger" disabled={stopPending} onClick={() => void stopTask()}>
-                  <Icon name="square" size={13}/>
+                  <Icon name="stop" size={13}/>
                   {stopPending ? t("Stop requested…", "درخواست توقف…") : t("Stop task", "توقف کار")}
                 </button>
               )}
@@ -237,7 +237,7 @@ export function Home() {
           <section className="workspace-context-card">
             <div className="workspace-context-card-heading">
               <span className="workspace-eyebrow">{t("ENGINE", "موتور")}</span>
-              <Icon name="cpu" size={17}/>
+              <Icon name="models" size={17}/>
             </div>
             <strong>{connected ? t("Connected", "متصل") : t("Not connected", "متصل نیست")}</strong>
             <p>{connected
@@ -250,7 +250,7 @@ export function Home() {
           <section className="workspace-context-card">
             <div className="workspace-context-card-heading">
               <span className="workspace-eyebrow">{t("SESSION", "نشست")}</span>
-              <Icon name="activity" size={17}/>
+              <Icon name="monitoring" size={17}/>
             </div>
             <strong>{sessionLabel}</strong>
             <p>{sessionStatus?.pauseCause
@@ -263,7 +263,7 @@ export function Home() {
           <section className="workspace-context-card workspace-notch-card">
             <div className="workspace-context-card-heading">
               <span className="workspace-eyebrow">{t("GLOBAL COMMAND BAR", "نوار فرمان سراسری")}</span>
-              <Icon name="panel-top" size={17}/>
+              <Icon name="panelRight" size={17}/>
             </div>
             <strong>{t("Dynamic Notch", "نوار هوشمند")}</strong>
             <p>{t("A separate topmost window that stays outside the main workspace.",
@@ -300,7 +300,7 @@ export function Home() {
               <button key={route} className="workspace-shortcut" onClick={() => navigate(route)}>
                 <Icon name={icon} size={18}/>
                 <span><strong>{title}</strong><small>{detail}</small></span>
-                <Icon name="arrow-up-right" size={15}/>
+                <Icon name="external" size={15}/>
               </button>
             ))}
           </div>
