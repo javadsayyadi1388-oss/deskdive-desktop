@@ -66,7 +66,7 @@ jobs:
           files: src-tauri/target/release/bundle/nsis/*-setup.exe
 
   publish-v0-0-3:
-    if: github.event_name == 'pull_request' && github.head_ref == 'release/v0.0.3-webview2-offline' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'v0.0.3')
     needs: build-windows
     runs-on: ubuntu-latest
     steps:
@@ -82,7 +82,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: v0.0.3
-          target_commitish: ${{ github.event.pull_request.head.sha }}
+          target_commitish: ${{ github.sha }}
           name: DeskDive Desktop v0.0.3
           body: |
             Windows installer now includes the Microsoft Edge WebView2 Evergreen offline installer.
