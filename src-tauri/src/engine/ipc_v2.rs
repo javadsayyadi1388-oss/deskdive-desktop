@@ -985,7 +985,12 @@ mod tests {
             Prompt { text: String }, PromptWithReport { text: String, nonce: Uuid },
             Observe(EngineCaptureRequest) }
         #[derive(Serialize)]
-        struct ExpectedWire { protocol_version: u32, request: ExpectedRequest, jpeg_bin_v1: Option<Uuid> }
+        struct ExpectedWire {
+            protocol_version: u32,
+            request: ExpectedRequest,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            jpeg_bin_v1: Option<Uuid>,
+        }
         let actual = rmp_serde::to_vec_named(&WireRequest {
             protocol_version: IPC_PROTOCOL_VERSION,
             request: EngineRequest::Observe(EngineCaptureRequest { monitor_id: Some("display-1".into()), max_size: Some((1600, 900)) }),
