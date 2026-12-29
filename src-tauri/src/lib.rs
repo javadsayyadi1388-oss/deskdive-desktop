@@ -53,6 +53,7 @@ mod gui {
         events: Arc<EventManager>,
         /// Last configuredPath from the frontend, for start_events.
         last_configured_path: Mutex<Option<String>>,
+        selected_monitor_key: Mutex<Option<String>>,
     }
 
     impl Default for AppState {
@@ -61,8 +62,13 @@ mod gui {
                 run_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
                 events: Arc::new(EventManager::new()),
                 last_configured_path: Mutex::new(None),
+                selected_monitor_key: Mutex::new(None),
             }
         }
+    }
+
+    fn selected_monitor_key(state: &AppState) -> Option<String> {
+        state.selected_monitor_key.lock().unwrap().clone()
     }
 
     fn remember_configured(state: &AppState, configured_path: &Option<String>) {
@@ -193,17 +199,50 @@ mod gui {
     }
 
     #[tauri::command]
-    pub fn bar_resize(app: AppHandle, mode: String) -> Result<(), String> {
-        bar::resize_bar(&app, &mode)
+    pub fn bar_resize(
+        app: AppHandle,
+        mode: String,
+        state: State<'_, AppState>,
+    ) -> Result<(), String> {
+        let monitor = selected_monitor_key(&state);
+        bar::resize_bar(&app, &mode, monitor.as_deref())
+    }
+
+    #[tauri::command]
+    pub fn bar_list_monitors(
+        app: AppHandle,
+        state: State<'_, AppState>,
+    ) -> Result<Vec<bar::BarMonitorInfo>, String> {
+        let monitor = selected_monitor_key(&state);
+        bar::list_monitors(&app, monitor.as_deref())
+    }
+
+    #[tauri::command]
+    pub fn bar_set_monitor(
+        app: AppHandle,
+        monitor_id: String,
+        state: State<'_, AppState>,
+    ) -> Result<(), String> {
+        // Validate and move first; invalid/stale monitor keys are never persisted.
+        bar::move_to_monitor(&app, &monitor_id)?;
+        let path = prefs_file(&app)?;
+        let mut current = prefs::load_prefs(&path);
+        if let Value::Object(map) = &mut current {
+            map.insert("barMonitorId".to_string(), Value::String(monitor_id.clone()));
+        }
+        prefs::save_prefs(&path, &current)?;
+        *state.selected_monitor_key.lock().unwrap() = Some(monitor_id);
+        Ok(())
     }
 
     /// Open the independent topmost Dynamic Notch from an explicit user action.
     #[tauri::command]
-    pub fn bar_show(app: AppHandle) -> Result<(), String> {
+    pub fn bar_show(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
         if bar::bar_window(&app).is_none() {
             return Err("Dynamic Notch window is unavailable".to_string());
         }
-        bar::show_bar(&app);
+        let monitor = selected_monitor_key(&state);
+        bar::show_bar(&app, monitor.as_deref());
         Ok(())
     }
 
@@ -388,7 +427,8 @@ mod gui {
                         if event.state() == ShortcutState::Pressed
                             && shortcut == &bar::toggle_shortcut()
                         {
-                            bar::toggle_bar(app);
+                            let monitor = app.state::<AppState>().selected_monitor_key.lock().unwrap().clone();
+                            bar::toggle_bar(app, monitor.as_deref());
                         }
                     })
                     .build(),
@@ -400,6 +440,8 @@ mod gui {
                 engine_disconnect,
                 bar_resize,
                 bar_show,
+                bar_list_monitors,
+                bar_set_monitor,
                 engine_task_run,
                 engine_task_status,
                 engine_provider_manage,
@@ -420,7 +462,11 @@ mod gui {
             .setup(|app| {
                 tray::setup(app.handle())?;
                 bar::register_shortcut(app.handle());
-                bar::show_bar_idle(app.handle());
+                let selected = prefs_file(app.handle()).ok()
+                    .and_then(|path| prefs::load_prefs(&path).get("barMonitorId").and_then(Value::as_str).map(str::to_string))
+                    .filter(|key| bar::move_to_monitor(app.handle(), key).is_ok());
+                *app.state::<AppState>().selected_monitor_key.lock().unwrap() = selected.clone();
+                bar::show_bar_idle(app.handle(), selected.as_deref());
                 Ok(())
             })
             .on_window_event(|window, event| {
