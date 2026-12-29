@@ -13,6 +13,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter};
 
 use crate::bar;
+use crate::gui::selected_monitor_key_for_app;
 
 pub const MUTE_EVENT: &str = "bar-mute";
 
@@ -32,7 +33,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "show_bar" => bar::show_bar(app),
+            "show_bar" => {
+                let monitor = selected_monitor_key_for_app(app);
+                bar::show_bar(app, monitor.as_deref());
+            },
             "mute" => {
                 let now_muted = !muted.fetch_xor(true, Ordering::SeqCst);
                 let _ = mute_item.set_text(if now_muted { "Unmute" } else { "Mute" });
@@ -53,7 +57,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                bar::toggle_bar(tray.app_handle());
+                let app = tray.app_handle();
+                let monitor = selected_monitor_key_for_app(app);
+                bar::toggle_bar(app, monitor.as_deref());
             }
         });
 
