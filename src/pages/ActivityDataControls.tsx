@@ -70,7 +70,8 @@ function safeJson(value: unknown): string {
   catch { return redact(String(value)).slice(0, 5000); }
 }
 function formatTokens(value: unknown): string {
-  return numberOf(value).toLocaleString();
+  const number = optionalNumber(value);
+  return number == null ? "—" : number.toLocaleString();
 }
 function formatDuration(ms: unknown): string {
   const value = numberOf(ms);
@@ -242,7 +243,7 @@ export function ActivityDataControls() {
             : history.length === 0
               ? <p className="activity-data-empty">{t("No history records were returned for this range.", "برای این بازه سابقه‌ای از موتور دریافت نشد.")}</p>
               : history.map((record, index) => (
-                <details className="activity-history-record" key={record.session_id || `${record.timestamp_ms ?? 0}-${index}`}>
+                <details className="activity-history-record" key={`${record.session_id || "no-session"}-${record.generation_id ?? 0}-${record.turn_id ?? index}`}>
                   <summary>
                     <span className="activity-history-state">{stateLabel(record.state, t)}</span>
                     <span className="activity-history-summary">
