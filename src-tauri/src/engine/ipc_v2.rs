@@ -540,13 +540,21 @@ pub async fn memory_manage(
     let response: EngineResponse = rmp_serde::from_slice(&bytes)
         .map_err(|error| format!("Invalid DeskDive Memory response: {error}"))?;
     match response {
-        EngineResponse::Memory { profile, revision, entries } => Ok(MemoryActionResult {
-            action: action.to_string(),
-            profile,
-            revision,
-            entries,
-            duration_ms: started.elapsed().as_millis() as u64,
-        }),
+        EngineResponse::Memory { profile, revision, entries } => {
+            let profile = profile.as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "DeskDive returned an invalid Memory profile identifier.".to_string())?
+                .to_string();
+            let revision = revision.as_u64()
+                .ok_or_else(|| "DeskDive returned an invalid Memory revision.".to_string())?;
+            Ok(MemoryActionResult {
+                action: action.to_string(),
+                profile,
+                revision,
+                entries,
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        },
         EngineResponse::Error { code, message } => {
             Err(format!("DeskDive Memory operation failed ({code}): {message}"))
         }
