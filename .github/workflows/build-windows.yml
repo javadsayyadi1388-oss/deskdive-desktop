@@ -64,3 +64,28 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: DeskDive Desktop ${{ github.ref_name }}
           files: src-tauri/target/release/bundle/nsis/*-setup.exe
+
+  publish-v0-0-3:
+    if: github.event_name == 'pull_request' && github.head_ref == 'release/v0.0.3-webview2-offline' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows installer built in this workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: deskdive-desktop-windows-installer
+          path: release-assets
+
+      - name: Publish DeskDive Desktop v0.0.3
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v0.0.3
+          target_commitish: ${{ github.event.pull_request.head.sha }}
+          name: DeskDive Desktop v0.0.3
+          body: |
+            Windows installer now includes the Microsoft Edge WebView2 Evergreen offline installer.
+            First-time setup can install WebView2 without an internet connection.
+            The DeskDive engine is bundled as a verified Tauri sidecar.
+          files: release-assets/*-setup.exe
