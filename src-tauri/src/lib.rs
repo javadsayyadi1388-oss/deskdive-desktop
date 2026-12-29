@@ -197,6 +197,17 @@ mod gui {
         bar::resize_bar(&app, &mode)
     }
 
+    /// Open the independent topmost Dynamic Notch from an explicit user action.
+    #[tauri::command]
+    pub fn bar_show(app: AppHandle) -> Result<(), String> {
+        if bar::bar_window(&app).is_none() {
+            return Err("Dynamic Notch window is unavailable".to_string());
+        }
+        bar::show_bar(&app);
+        Ok(())
+    }
+
+
     #[tauri::command]
     pub async fn engine_task_run(
         app: AppHandle,
@@ -363,6 +374,7 @@ mod gui {
                 engine_connect,
                 engine_disconnect,
                 bar_resize,
+                bar_show,
                 engine_task_run,
                 engine_task_status,
                 engine_provider_manage,
