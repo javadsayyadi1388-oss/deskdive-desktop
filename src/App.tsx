@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import FloatingBar from "./bar/FloatingBar";
+import CommandPalette from "./components/CommandPalette";
 import { ContextInspector, TopBar, WorkspaceDock } from "./components/shell";
 import { ConfirmDialog, ToastViewport } from "./components/ui";
 import Onboarding from "./onboarding/Onboarding";
@@ -11,10 +12,12 @@ const PAGES = { home: Home, live: Live, models: ModelsVoice, activity: Activity,
 export default function App() {
   const { route, onboardingOpen, refreshEngine, navigate } = useApp();
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === "k") { event.preventDefault(); setCommandPaletteOpen(true); }
       if (mod && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
       if (mod && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
       if (event.key === "Escape") setInspectorOpen(false);
@@ -37,7 +40,7 @@ export default function App() {
   return (
     <div className="workbench-shell">
       <div className="workbench-main">
-        <TopBar onOpenInspector={() => setInspectorOpen((open) => !open)} />
+        <TopBar onOpenInspector={() => setInspectorOpen((open) => !open)} onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
         <main className="content workbench-content" id="main">
           <Page />
         </main>
@@ -50,6 +53,7 @@ export default function App() {
         </>
       )}
       {onboardingOpen && <Onboarding />}
+      {commandPaletteOpen && <CommandPalette onClose={() => setCommandPaletteOpen(false)} />}
       <ConfirmDialog />
       <ToastViewport />
     </div>
