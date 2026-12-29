@@ -637,12 +637,12 @@ export function Activity() {
       )}
       {tab === "memory" && (
         <div>
-          <EmptyState title={t("Memory is not exposed to this window", "حافظه در دسترس این پنجره نیست")}
+          <EmptyState title={t("Engine Memory is not integrated yet", "مدیریت حافظهٔ موتور هنوز متصل نشده است")}
             body={connected
-              ? t("The engine is connected, but its IPC contract has no memory command, so nothing honest can be listed here yet.",
-                  "موتور وصل است، اما قرارداد IPC آن فرمان حافظه ندارد؛ پس هنوز چیزی صادقانه‌ای اینجا قابل فهرست‌کردن نیست.")
-              : t("Engine not connected, and its IPC contract has no memory command. Nothing is invented here.",
-                  "موتور وصل نیست و قرارداد IPC آن فرمان حافظه ندارد. اینجا چیزی ساخته نمی‌شود.")} />
+              ? t("DeskDive Engine v0.5.2 supports Memory through CLI and IPC v2. This Desktop window does not yet expose the typed Memory bridge, so no Engine memory is being read or changed here.",
+                  "موتور DeskDive نسخهٔ ۰٫۵٫۲ از طریق CLI و IPC v2 قابلیت مدیریت حافظه دارد؛ اما رابط Desktop هنوز Bridge نوع‌دار آن را پیاده نکرده است. بنابراین در این بخش هیچ دادهٔ حافظه‌ای خوانده یا تغییر داده نمی‌شود.")
+              : t("Connect the pinned Engine first. Its Memory API exists, but Desktop integration is still pending.",
+                  "ابتدا موتور پین‌شده را متصل کنید. API حافظه در خود موتور وجود دارد، اما اتصال آن به Desktop هنوز انجام نشده است.")} />
           <div className="list">
             <Row icon="lock" title={t("What this window stores", "این پنجره چه نگه می‌دارد")}
               detail={t("Only interface preferences (language, theme, engine path, pointer style) in local storage. No API keys, no screen content.",
