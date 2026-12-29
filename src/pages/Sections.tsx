@@ -516,7 +516,7 @@ const ROLE_LABELS: Record<string, [string, string]> = {
 };
 
 export function ModelsVoice() {
-  const { t, lang, connected, facts, runKind, pushToast } = useApp();
+  const { t, lang, connected, facts, runKind } = useApp();
   const [tab, setTab] = useTab("models", "models");
   const meta = head("models");
   const [busy, setBusy] = useState(false);
