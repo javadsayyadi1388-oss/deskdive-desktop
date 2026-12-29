@@ -405,3 +405,166 @@ html[dir="rtl"] .home-bar .bar { padding: 8px 16px 8px 9px; }
     transition-duration: .01ms !important;
   }
 }
+
+
+/* Independent Dynamic Notch window */
+html.deskdive-notch-window,
+html.deskdive-notch-window body,
+html.deskdive-notch-window #root {
+  width: 100%;
+  height: 100%;
+  min-width: 320px;
+  min-height: 56px;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+html.deskdive-notch-window body {
+  color: #E8F1EF;
+  font-family: var(--font-body);
+  font-size: 14px;
+}
+.deskdive-notch-window #root { isolation: isolate; }
+.notch-stage {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0;
+}
+.notch-compact {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: min(420px, calc(100% - 12px));
+  height: 56px;
+  padding: 0 17px;
+  border: 1px solid rgba(133, 188, 177, .32);
+  border-top: 0;
+  border-radius: 0 0 21px 21px;
+  background: rgba(18, 29, 33, .97);
+  color: #EAF3EE;
+  box-shadow: 0 12px 35px rgba(0,0,0,.32);
+  cursor: pointer;
+  backdrop-filter: blur(20px);
+}
+.notch-logo {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(112, 220, 184, .32);
+  border-radius: 9px;
+  background: #193D37;
+  color: #8DE2BC;
+}
+.notch-brand { color: #F1F7F2; font-size: 15px; font-weight: 750; letter-spacing: -.02em; }
+.notch-divider { width: 1px; height: 20px; background: rgba(180, 203, 193, .18); }
+.notch-status { overflow: hidden; color: #AEC0B8; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.notch-status-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #8A9B95; }
+.notch-status-dot.is-ready, .notch-status-dot.is-done { background: #7BE0B5; box-shadow: 0 0 10px rgba(123,224,181,.35); }
+.notch-status-dot.is-working, .notch-status-dot.is-submitting, .notch-status-dot.is-listening { background: #59D6D1; }
+.notch-status-dot.is-paused { background: #E5B767; }
+.notch-status-dot.is-error { background: #E47E7E; }
+.notch-chevron { margin-inline-start: auto; color: #9EB4AA; }
+.notch-expanded {
+  width: min(720px, calc(100% - 12px));
+  max-height: 100%;
+  overflow: auto;
+  padding: 14px 16px 15px;
+  border: 1px solid rgba(133, 188, 177, .3);
+  border-top: 0;
+  border-radius: 0 0 22px 22px;
+  background: rgba(18, 29, 33, .985);
+  color: #EAF3EE;
+  box-shadow: 0 16px 42px rgba(0,0,0,.38);
+  backdrop-filter: blur(22px);
+  animation: notch-open .19s cubic-bezier(.2,.8,.2,1) both;
+}
+.notch-expanded.is-working { width: min(640px, calc(100% - 12px)); }
+.notch-header, .notch-brand-group, .notch-header-actions, .notch-input-row {
+  display: flex;
+  align-items: center;
+}
+.notch-header { justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.notch-brand-group { gap: 9px; min-width: 0; }
+.notch-header-actions { gap: 8px; }
+.notch-session {
+  max-width: 130px;
+  overflow: hidden;
+  color: #91B9A8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+.notch-icon-btn, .notch-action-btn, .notch-send-btn, .notch-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(147, 177, 164, .22);
+  border-radius: 11px;
+  background: #1D2D30;
+  color: #C5D8CD;
+  cursor: pointer;
+  transition: background .14s ease, transform .14s ease, border-color .14s ease;
+}
+.notch-icon-btn { width: 32px; height: 32px; }
+.notch-action-btn, .notch-send-btn { width: 40px; height: 40px; }
+.notch-action-btn.is-active { background: #23594F; color: #A8F0D1; }
+.notch-send-btn { border-color: #73CDA9; background: #83DDB7; color: #10251D; }
+.notch-stop-btn { gap: 7px; height: 40px; padding: 0 13px; border-color: rgba(227,124,124,.35); background: #542C31; color: #FFC5C5; }
+.notch-input-row { gap: 9px; }
+.notch-input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 13px;
+  border: 1px solid rgba(133,188,177,.2);
+  border-radius: 12px;
+  outline: 0;
+  background: #0D181B;
+  color: #F1F7F2;
+  font: inherit;
+}
+.notch-input::placeholder { color: #82988D; }
+.notch-input:focus { border-color: rgba(131,221,183,.72); box-shadow: 0 0 0 3px rgba(131,221,183,.1); }
+.notch-input:disabled { opacity: .65; }
+.notch-result {
+  max-height: 78px;
+  overflow: auto;
+  margin: 0 0 11px;
+  padding: 9px 11px;
+  border-inline-start: 2px solid #6DC5A2;
+  border-radius: 0 9px 9px 0;
+  background: rgba(34,54,55,.62);
+  color: #C9D9D1;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notch-footnote { margin: 8px 2px 0; color: #96A9A0; font-size: 11px; }
+.notch-compact:hover, .notch-icon-btn:hover, .notch-action-btn:hover:not(:disabled) {
+  border-color: rgba(131,221,183,.5);
+  background-color: #243A39;
+}
+.notch-send-btn:hover:not(:disabled) { transform: translateY(-1px); background: #A0E9C9; }
+.notch-stop-btn:hover { background: #673A40; }
+.notch-input:focus-visible, .notch-compact:focus-visible,
+.notch-icon-btn:focus-visible, .notch-action-btn:focus-visible,
+.notch-send-btn:focus-visible, .notch-stop-btn:focus-visible {
+  outline: 2px solid #83DDB7;
+  outline-offset: 2px;
+}
+.notch-send-btn:disabled, .notch-action-btn:disabled { opacity: .4; cursor: not-allowed; }
+@keyframes notch-open {
+  from { opacity: .65; transform: translateY(-5px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notch-expanded { animation: none; }
+  .notch-compact, .notch-icon-btn, .notch-action-btn, .notch-send-btn, .notch-stop-btn { transition: none; }
+}
