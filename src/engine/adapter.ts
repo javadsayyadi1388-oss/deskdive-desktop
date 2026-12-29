@@ -18,6 +18,8 @@ import type {
   CredentialRequest,
   ActivityQuery,
   RecordingRequest,
+  MemoryRequest,
+  MemoryResult,
   HealthCheck,
   Json,
 } from "./types";
@@ -487,6 +489,24 @@ export async function controlEngineRecording(
     configuredPath: configuredPath.trim() || null,
   });
 }
+
+/** Manage profile memory through authenticated Engine IPC v2; never process argv. */
+export async function manageEngineMemory(
+  request: MemoryRequest,
+  configuredPath = "",
+): Promise<MemoryResult> {
+  if (request.action === "add" && (!request.entry?.trim() || request.entry.length > 1500 || request.entry.includes("\\0"))) {
+    throw new EngineError(makeError("INVALID_MEMORY_ENTRY", "Memory entries must contain 1–1500 characters and no NUL bytes.", "VALIDATION"));
+  }
+  if (request.action === "forget" && (request.index == null || request.profile == null || request.revision == null)) {
+    throw new EngineError(makeError("STALE_MEMORY", "Reload Memory before removing an entry.", "VALIDATION"));
+  }
+  return invoke<MemoryResult>("engine_memory_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
 
 /** Run a closed, typed Engine daemon action. No free-form argv is accepted. */
 export async function controlEngineDaemon(
