@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import { controlEngineRecording, queryEngineActivity, redact, redactValue } from "../engine/adapter";
 import type { Json, ManagementResult } from "../engine/types";
+import { filterHistoryRecords, paginateItems } from "./activity-utils";
 import { useApp } from "../state/AppState";
 
 type ActivityTab = "history" | "usage" | "recording";
 type UnknownRecord = Record<string, unknown>;
+const HISTORY_PAGE_SIZE = 20;
 
 interface HistoryStep {
   action?: string;
@@ -110,7 +112,16 @@ export function ActivityDataControls() {
   const [days, setDays] = useState(30);
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<HistoryRecord[] | null>(null);
+  const [historyFilter, setHistoryFilter] = useState("");
+  const [historyPage, setHistoryPage] = useState(0);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+
+  const filteredHistory = history === null ? [] : filterHistoryRecords(history, historyFilter);
+  const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / HISTORY_PAGE_SIZE));
+  const visibleHistoryPage = Math.min(historyPage, historyPageCount - 1);
+  const visibleHistory = paginateItems(filteredHistory, visibleHistoryPage, HISTORY_PAGE_SIZE);
+  const historyRangeStart = filteredHistory.length ? visibleHistoryPage * HISTORY_PAGE_SIZE + 1 : 0;
+  const historyRangeEnd = Math.min((visibleHistoryPage + 1) * HISTORY_PAGE_SIZE, filteredHistory.length);
   const [recording, setRecording] = useState<UnknownRecord | null>(null);
   const [recordingActive, setRecordingActive] = useState(false);
   const [error, setError] = useState("");
@@ -151,6 +162,7 @@ export function ActivityDataControls() {
           .filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item)))
           .map((item) => recordOf(item)) as HistoryRecord[];
         setHistory(records);
+        setHistoryPage(0);
       } else {
         const summary = recordOf(data);
         if (!("records" in summary) || !("by_route" in summary)) {
@@ -239,12 +251,38 @@ export function ActivityDataControls() {
 
       {tab === "history" && (
         <div className="activity-history-list">
-          {history === null
-            ? <p className="activity-data-empty">{t("Load Engine history to see real sessions and action metadata.", "برای مشاهده نشست‌ها و متادیتای اقدامات واقعی، تاریخچه را دریافت کنید.")}</p>
-            : history.length === 0
-              ? <p className="activity-data-empty">{t("No history records were returned for this range.", "برای این بازه سابقه‌ای از موتور دریافت نشد.")}</p>
-              : history.map((record, index) => (
-                <details className="activity-history-record" key={`${record.session_id || "no-session"}-${record.generation_id ?? 0}-${record.turn_id ?? index}`}>
+          {history === null ? (
+            <p className="activity-data-empty">{t("Load Engine history to see real sessions and action metadata.", "برای مشاهده نشست‌ها و متادیتای اقدامات واقعی، تاریخچه را دریافت کنید.")}</p>
+          ) : history.length === 0 ? (
+            <p className="activity-data-empty">{t("No history records were returned for this range.", "برای این بازه سابقه‌ای از موتور دریافت نشد.")}</p>
+          ) : (
+            <>
+              <div className="activity-history-tools">
+                <label>
+                  <span>{t("Filter Engine history", "فیلتر تاریخچهٔ موتور")}</span>
+                  <input
+                    type="search"
+                    value={historyFilter}
+                    onChange={(event) => {
+                      setHistoryFilter(event.target.value);
+                      setHistoryPage(0);
+                    }}
+                    placeholder={t("Search state, session, turn or action…", "جست‌وجوی وضعیت، نشست، نوبت یا اقدام…")}
+                  />
+                </label>
+                <small>
+                  {filteredHistory.length
+                    ? t(
+                        `Showing ${historyRangeStart}–${historyRangeEnd} of ${filteredHistory.length} matching records`,
+                        `نمایش ${historyRangeStart} تا ${historyRangeEnd} از ${filteredHistory.length} رکورد منطبق`,
+                      )
+                    : t("No records match this filter.", "رکوردی با این فیلتر منطبق نیست.")}
+                </small>
+              </div>
+              {filteredHistory.length === 0 ? (
+                <p className="activity-data-empty">{t("Try another search term or clear the filter.", "عبارت دیگری را جست‌وجو کنید یا فیلتر را پاک کنید.")}</p>
+              ) : visibleHistory.map((record, index) => (
+                <details className="activity-history-record" key={`${record.session_id || "no-session"}-${record.generation_id ?? 0}-${record.turn_id ?? (historyRangeStart + index)}`}>
                   <summary>
                     <span className="activity-history-state">{stateLabel(record.state, t)}</span>
                     <span className="activity-history-summary">
@@ -273,6 +311,25 @@ export function ActivityDataControls() {
                   </div>
                 </details>
               ))}
+              {filteredHistory.length > HISTORY_PAGE_SIZE && (
+                <nav className="activity-history-pagination" aria-label={t("History pages", "صفحه‌های تاریخچه")}>
+                  <button
+                    className="btn btn-small"
+                    type="button"
+                    disabled={visibleHistoryPage === 0}
+                    onClick={() => setHistoryPage((page) => Math.max(0, page - 1))}
+                  >{t("Previous", "قبلی")}</button>
+                  <span>{t(`Page ${visibleHistoryPage + 1} of ${historyPageCount}`, `صفحهٔ ${visibleHistoryPage + 1} از ${historyPageCount}`)}</span>
+                  <button
+                    className="btn btn-small"
+                    type="button"
+                    disabled={visibleHistoryPage >= historyPageCount - 1}
+                    onClick={() => setHistoryPage((page) => Math.min(historyPageCount - 1, page + 1))}
+                  >{t("Next", "بعدی")}</button>
+                </nav>
+              )}
+            </>
+          )}
         </div>
       )}
 
