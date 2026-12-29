@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use zeroize::Zeroizing;
+
 use super::types::EngineRunResult;
 
 /// Per-stream output cap: 1 MiB.
@@ -220,9 +222,12 @@ fn run_argv_inner(
 
     let stdin_writer = stdin_payload.and_then(|payload| {
         child.stdin.take().map(|mut stdin| {
-            let bytes = payload.to_vec();
+            // The thread needs its own owned copy because it outlives this
+            // stack frame. Zeroize that copy when the writer exits so the
+            // sensitive stdin payload is not left in a normal Vec allocation.
+            let bytes = Zeroizing::new(payload.to_vec());
             std::thread::spawn(move || {
-                let result = stdin.write_all(&bytes);
+                let result = stdin.write_all(bytes.as_slice());
                 drop(stdin);
                 result
             })
@@ -470,6 +475,18 @@ mod tests {
         assert_eq!(slow.code, None);
         assert!(slow.stderr.contains("ENGINE_TIMEOUT"));
         assert!(slow.duration_ms < 3000, "child must be killed promptly");
+
+        let secret = b"stdin-secret-regression";
+        let stdin_result = run_argv_with_stdin(
+            Path::new("/bin/sh"),
+            "credential_set",
+            &["-c", "cat"],
+            secret,
+            Duration::from_secs(5),
+        );
+        assert!(stdin_result.ok);
+        assert_eq!(stdin_result.stdout, "stdin-secret-regression");
+        assert!(!stdin_result.stderr.contains("stdin-secret-regression"));
     }
 
     #[test]
