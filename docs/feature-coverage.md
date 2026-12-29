@@ -29,7 +29,7 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 | Credentials | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | CLI supports list/set-via-stdin/remove; Desktop must not store or display secret values. |
 | Voice diagnostics | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Engine exposes microphone list/test and voice run modes; current browser SpeechRecognition is not Engine voice integration. |
 | Recording | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine supports start/status/stop, default off; no Desktop lifecycle bridge. |
-| Memory | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine supports list/add/edit/forget/reload; current Desktop does not expose it. |
+| Memory | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` (feature branch) | PR #25 adds authenticated IPC v2 list/add/forget/reload plus an ephemeral UI, profile+revision-guarded deletion, and input validation. Engine's MemoryStore validation remains authoritative; full-document editing uses the Engine-configured external editor. CI and manual Windows verification are pending. |
 | History | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine provides `history --days`; no Desktop bridge. |
 | Usage | `ENGINE_SUPPORTED` | `DESKTOP_BRIDGE_MISSING` | Engine provides `usage --days`; no Desktop bridge. |
 | Host connect | `ENGINE_SUPPORTED` | `DESKTOP_PARTIAL` | Six-host allowlist and connect are implemented. |
@@ -56,7 +56,7 @@ until PR #25 is merged and platform checks are complete.
 | Event ingestion | Bounded one-shot cursor batches, dedupe and overrun/gap handling replace the long-lived process assumption. | Event buffer is default-off and v0.5.2 cannot reliably distinguish disabled from empty from this read path; manual reconnect/overrun verification pending. |
 | Provider / Credential | Provider registry CRUD, route and test UI; named credential list/set/remove using stdin and never returning secret material. | Manual Windows and provider-specific tests; credential handling must be checked in logs/exports. |
 | Host disconnect | Rust/Tauri/TypeScript/AppState disconnect path and confirmed UI action added; exact six-host allowlist reused. | Head-commit CI and real host-app registration-removal test pending. |
-| Memory | UI copy now accurately explains that Engine Memory APIs exist while Desktop integration is pending. | No Memory read/add/edit/forget/reload bridge or UI yet. |
+| Memory | Typed IPC v2 Read/Append/Forget/Reload bridge and a real profile Memory view; deletion requires the exact profile+revision snapshot; text is kept in view state and never persisted in Desktop history/preferences. | CI and Windows IPC/manual QA pending; no generic full-document replacement API in pinned Engine, so whole-document edits remain external. |
 | Dynamic Notch | Separate top-center Tauri window, compact/expanded/working sizes and Home composer duplication removed. | Multi-monitor selection, fullscreen policy, all status states, focus behavior and manual Windows QA pending. |
 
 ## Security and integrity requirements
