@@ -2168,3 +2168,33 @@ html.deskdive-notch-window body {
 @media (prefers-reduced-motion: reduce) {
   .notch-expanded.is-listening .notch-status-dot { animation: none; }
 }
+
+
+.notch-monitor-control {
+  display: grid;
+  min-width: 90px;
+  max-width: 160px;
+  gap: 2px;
+  color: #8FA79B;
+  font-size: 9px;
+}
+.notch-monitor-control select {
+  max-width: 160px;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid rgba(147,177,164,.2);
+  border-radius: 7px;
+  outline: 0;
+  background: #142326;
+  color: #D7E5DC;
+  font: inherit;
+  font-size: 9px;
+}
+.notch-monitor-control select:focus-visible {
+  outline: 2px solid #83DDB7;
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .notch-monitor-control { max-width: 110px; }
+  .notch-monitor-control select { max-width: 110px; }
+}
