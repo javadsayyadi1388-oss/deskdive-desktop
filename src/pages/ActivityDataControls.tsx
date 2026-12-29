@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import { controlEngineRecording, queryEngineActivity, redact, redactValue } from "../engine/adapter";
 import type { ManagementResult } from "../engine/types";
