@@ -150,7 +150,7 @@ export function ProviderManagement() {
   const routeName = (role: ProviderRole) => {
     const value = routing[role];
     if (typeof value === "string") return value;
-    return value?.provider || "—";
+    return value?.provider || (value as unknown as { with_model?: { provider?: string } })?.with_model?.provider || "—";
   };
 
   if (!bridge || !connected) return <WorkspaceUnavailable />;
