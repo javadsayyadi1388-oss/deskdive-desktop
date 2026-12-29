@@ -63,12 +63,14 @@ mod gui {
     }
 
     fn remember_configured(state: &AppState, configured_path: &Option<String>) {
-        if let Some(path) = configured_path {
-            let trimmed = path.trim();
-            if !trimmed.is_empty() {
-                *state.last_configured_path.lock().unwrap() = Some(trimmed.to_string());
-            }
-        }
+        let next = configured_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_string);
+        // Clearing the engine path must clear the cached override as well;
+        // otherwise start_events can keep launching a stale executable.
+        *state.last_configured_path.lock().unwrap() = next;
     }
 
     fn prefs_file(app: &AppHandle) -> Result<PathBuf, String> {
