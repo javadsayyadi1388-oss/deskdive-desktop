@@ -2125,3 +2125,46 @@ html.deskdive-notch-window body {
   .activity-usage-route > strong { grid-column: 2; justify-self: end; }
   .activity-usage-cost { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+
+/* State-specific Dynamic Notch surfaces */
+.notch-expanded.is-listening {
+  border-color: rgba(86, 214, 209, .48);
+  box-shadow: 0 16px 42px rgba(0,0,0,.38), 0 0 0 1px rgba(86,214,209,.08);
+}
+.notch-expanded.is-listening .notch-result {
+  border-inline-start-color: #59D6D1;
+  background: rgba(34, 69, 72, .66);
+}
+.notch-expanded.is-paused {
+  border-color: rgba(229, 183, 103, .43);
+}
+.notch-expanded.is-paused .notch-result {
+  border-inline-start-color: #E5B767;
+  background: rgba(77, 60, 34, .42);
+}
+.notch-expanded.is-done {
+  border-color: rgba(123, 224, 181, .48);
+}
+.notch-expanded.is-done .notch-result {
+  border-inline-start-color: #7BE0B5;
+  background: rgba(34, 73, 57, .48);
+}
+.notch-expanded.is-error {
+  border-color: rgba(228, 126, 126, .56);
+}
+.notch-expanded.is-error .notch-result {
+  border-inline-start-color: #E47E7E;
+  background: rgba(78, 42, 48, .48);
+}
+.notch-expanded.is-listening .notch-status-dot {
+  animation: notch-listening-pulse 1.4s ease-in-out infinite;
+}
+@keyframes notch-listening-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(89,214,209,.22); }
+  50% { box-shadow: 0 0 0 5px rgba(89,214,209,0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notch-expanded.is-listening .notch-status-dot { animation: none; }
+}
