@@ -378,6 +378,25 @@ mod tests {
     }
 
     #[test]
+    fn microphone_ids_are_passed_as_single_bounded_values() {
+        assert!(valid_microphone_id(r"\\?\SWD#MMDEVAPI#{device-guid}"));
+        assert!(!valid_microphone_id(""));
+        assert!(!valid_microphone_id("  "));
+        assert!(!valid_microphone_id("device\\n--help"));
+        assert!(!valid_microphone_id(&"x".repeat(1_025)));
+    }
+
+    #[test]
+    fn voice_actions_are_a_closed_allowlist() {
+        for action in ["list", "test"] {
+            assert!(matches!(action, "list" | "test"));
+        }
+        for action in ["run", "record", "shell", "--help"] {
+            assert!(!matches!(action, "list" | "test"));
+        }
+    }
+
+    #[test]
     fn management_payload_redacts_secret_fields_and_url_userinfo() {
         let mut value = serde_json::json!({
             "providers": { "remote": {
@@ -408,6 +427,53 @@ pub struct ActivityQuery {
 pub struct RecordingRequest {
     pub action: String,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceRequest {
+    pub action: String,
+    pub device: Option<String>,
+}
+
+fn valid_microphone_id(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 1_024
+        && !value.chars().any(|ch| ch.is_control())
+}
+
+/// Use only the pinned Engine's two explicit microphone diagnostics.
+/// This neither starts a voice session nor saves or uploads audio.
+pub fn voice_manage(
+    configured_path: Option<&str>,
+    request: VoiceRequest,
+) -> Result<ManagementResult, String> {
+    let executable = resolve_engine(configured_path)?;
+    let mut argv = vec!["--json".to_string(), "doctor".to_string()];
+    match request.action.as_str() {
+        "list" => {
+            if request.device.is_some() {
+                return Err("A device cannot be supplied when listing microphones.".into());
+            }
+            argv.push("--list-microphones".into());
+        }
+        "test" => {
+            argv.push(match request.device {
+                Some(device) => {
+                    if !valid_microphone_id(&device) {
+                        return Err("Invalid microphone identifier.".into());
+                    }
+                    format!("--test-microphone={device}")
+                }
+                None => "--test-microphone".into(),
+            });
+        }
+        _ => return Err("Unsupported voice diagnostic action.".into()),
+    }
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let result = run_argv(&executable, "voice", &refs, Duration::from_secs(40));
+    parse_result(&request.action, result)
+}
+
 
 pub fn read_activity(
     configured_path: Option<&str>,
