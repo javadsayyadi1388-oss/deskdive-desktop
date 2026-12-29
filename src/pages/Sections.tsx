@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
-import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, stopEngineTask, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, stopEngineTask, manageEngineProvider, manageEngineCredential, redact, redactValue, type ConnectHost } from "../engine/adapter";
 import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
 import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
 import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
-import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
+import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
+import type { EngineCommandKind, EngineTaskStatus, EngineSessionControlAction, EngineDaemonControlAction, ProviderRequest, ProviderRole, ProviderFields, CredentialRequest } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
   const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
@@ -296,7 +297,6 @@ const ROLE_LABELS: Record<string, [string, string]> = {
   motor: ["Motor — moves and clicks", "حرکت — جابه‌جا می‌شود و کلیک می‌کند"],
   verify: ["Verify — checks the result", "تأیید — نتیجه را بررسی می‌کند"],
   speech: ["Speech — voice in and out", "گفتار — صدای ورودی و خروجی"],
-  judge: ["Judge — safety decisions", "تصمیم — تصمیم‌های ایمنی"],
 };
 
 export function ModelsVoice() {
@@ -328,10 +328,12 @@ export function ModelsVoice() {
     <section className="page">
       <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
       <Tabs active={tab} onChange={setTab} tabs={[
-        { id: "models", en: "Models", fa: "مدل‌ها" },
+        { id: "models", en: "Roles", fa: "نقش‌ها" },
+        { id: "providers", en: "Providers", fa: "ارائه‌دهندگان" },
+        { id: "credentials", en: "Credentials", fa: "اعتبارنامه‌ها" },
         { id: "voice", en: "Voice", fa: "صدا" },
       ]} />
-      {tab === "voice" ? (
+      {tab === "providers" ? <ProviderManagement /> : tab === "credentials" ? <CredentialManagement /> : tab === "voice" ? (
         <div className="list">
           <Row icon="mic" title={t("Microphone (this computer)", "میکروفون (همین کامپیوتر)")}
             detail={mic === "ok" ? t("Access granted and released.", "دسترسی داده و آزاد شد.")
