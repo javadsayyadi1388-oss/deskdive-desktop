@@ -177,7 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (doc) {
           record("doctor", COMMAND_LINES.doctor, doc);
           const parsed = safeJson(doc.stdout);
-          if (parsed) { setDoctor(parsed); setDoctorAt(new Date().toISOString()); }
+          if (parsed) { setDoctor(redactValue(parsed)); setDoctorAt(new Date().toISOString()); }
         }
       } else {
         setDoctor(null); setDoctorAt(null);
