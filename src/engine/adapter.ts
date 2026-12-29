@@ -19,6 +19,7 @@ import type {
   CredentialRequest,
   ActivityQuery,
   RecordingRequest,
+  VoiceRequest,
   MemoryRequest,
   MemoryResult,
   HealthCheck,
@@ -490,6 +491,27 @@ export async function controlEngineRecording(
     configuredPath: configuredPath.trim() || null,
   });
 }
+
+/** Run Engine doctor microphone enumeration or local 3-second input test. */
+export async function manageEngineVoice(
+  request: VoiceRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  if (request.action !== "list" && request.action !== "test") {
+    throw new EngineError(makeError("INVALID_VOICE_ACTION", "Unsupported microphone diagnostic action.", "VALIDATION"));
+  }
+  if (request.action === "list" && request.device) {
+    throw new EngineError(makeError("INVALID_VOICE_REQUEST", "Device must be empty when listing microphones.", "VALIDATION"));
+  }
+  if (request.device && (request.device.trim().length > 1024 || /[\\r\\n\\0]/.test(request.device))) {
+    throw new EngineError(makeError("INVALID_MICROPHONE_ID", "Invalid microphone identifier.", "VALIDATION"));
+  }
+  return invoke<ManagementResult>("engine_voice_manage", {
+    request: { action: request.action, device: request.device?.trim() || null },
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
 
 /** Request one explicit screen capture from the pinned Engine. No background capture is started. */
 export async function observeEngineDesktop(
