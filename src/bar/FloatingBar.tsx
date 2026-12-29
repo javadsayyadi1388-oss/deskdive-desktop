@@ -247,14 +247,22 @@ export default function FloatingBar() {
     error: t("Needs attention", "نیازمند بررسی"),
   };
 
-  const invokeBarResize = (mode: "idle" | "expanded" | "working") => {
+  type BarSizeMode = "idle" | "expanded" | "working" | "listening" | "paused" | "success" | "error";
+  const invokeBarResize = (mode: BarSizeMode) => {
     const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
     void api?.core?.invoke?.("bar_resize", { mode }).catch(() => undefined);
   };
 
   useEffect(() => {
-    invokeBarResize(compact ? "idle" : busy ? "working" : "expanded");
-  }, [compact, busy]);
+    const mode: BarSizeMode = compact ? "idle"
+      : state === "listening" ? "listening"
+      : busy || state === "submitting" || state === "working" ? "working"
+      : state === "paused" ? "paused"
+      : state === "done" ? "success"
+      : state === "error" ? "error"
+      : "expanded";
+    invokeBarResize(mode);
+  }, [compact, busy, state]);
 
   if (compact) {
     return (
@@ -274,7 +282,7 @@ export default function FloatingBar() {
 
   return (
     <div className="notch-stage">
-      <section className={cx("notch-expanded", busy && "is-working")} aria-label={t("DeskDive command bar", "نوار فرمان DeskDive")}>
+      <section className={cx("notch-expanded", "is-" + state, busy && "is-working")} aria-label={t("DeskDive command bar", "نوار فرمان DeskDive")}>
         <header className="notch-header">
           <div className="notch-brand-group">
             <span className="notch-logo"><Icon name="command" size={17} /></span>
