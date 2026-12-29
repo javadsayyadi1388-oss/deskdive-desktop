@@ -6,5 +6,6 @@ pub mod connect;
 pub mod discovery;
 pub mod events;
 pub mod ipc_v2;
+pub mod management;
 pub mod runner;
 pub mod types;
