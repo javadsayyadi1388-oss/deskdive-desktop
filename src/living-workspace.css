@@ -1745,3 +1745,156 @@ html.deskdive-notch-window body {
   .live-observation-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .live-observation-frame figcaption { font-size: 9px; }
 }
+
+
+/* Engine-backed voice diagnostics */
+.voice-diagnostics,
+.voice-diagnostics-unavailable {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.voice-diagnostics-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 13px;
+}
+.voice-diagnostics-heading > div { display: grid; gap: 5px; }
+.voice-diagnostics-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+}
+.voice-diagnostics-heading p,
+.voice-integration-note p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.voice-device-card,
+.voice-test-result {
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.voice-device-topline,
+.voice-test-result-heading,
+.voice-device-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.voice-device-count {
+  min-width: 27px;
+  padding: 3px 8px;
+  border-radius: 100px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+}
+.voice-device-card label {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+.voice-device-card select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.voice-device-card > small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.voice-device-actions { justify-content: flex-end; }
+.voice-test-result-heading > div { display: grid; gap: 5px; }
+.voice-test-result-heading strong { color: var(--text); font-size: 13px; }
+.voice-status-pill {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.voice-status-pill.is-success {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--line));
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.voice-status-pill.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.voice-status-pill.is-danger {
+  border-color: color-mix(in srgb, var(--error) 40%, var(--line));
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+}
+.voice-test-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.voice-test-metrics > div {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.voice-test-metrics small {
+  color: var(--muted);
+  font: 9px var(--font-mono, ui-monospace, monospace);
+}
+.voice-test-metrics strong { color: var(--text); font-size: 13px; }
+.voice-test-result > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.voice-integration-note,
+.voice-diagnostics-unavailable {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 11px;
+  color: var(--accent);
+}
+.voice-integration-note p { flex: 1; }
+.voice-diagnostics-unavailable {
+  display: grid;
+  justify-items: center;
+  padding: 26px;
+  text-align: center;
+}
+.voice-diagnostics-unavailable strong { color: var(--text); }
+.voice-diagnostics-unavailable p {
+  max-width: 440px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+@media (max-width: 620px) {
+  .voice-test-metrics { grid-template-columns: minmax(0, 1fr); }
+}
