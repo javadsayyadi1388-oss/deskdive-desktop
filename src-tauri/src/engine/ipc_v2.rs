@@ -1,0 +1,311 @@
+//! Secure client for the pinned DeskDive Engine local IPC v2.
+//!
+//! Prompt text travels only inside the current-user local named pipe. It is
+//! never placed in process arguments, environment variables, or logs.
+
+use std::{ffi::{CStr, c_void}, io, path::Path, time::{Duration, Instant}};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{discovery::resolve_engine, runner::{run_argv, run_kind}};
+
+const IPC_PROTOCOL_VERSION: u32 = 2;
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
+const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(15);
+const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Serialize)]
+struct WireRequest<'a> {
+    protocol_version: u32,
+    request: EngineRequest<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jpeg_bin_v1: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum EngineRequest<'a> {
+    StatusCurrent,
+    PromptWithReport { text: &'a str, nonce: Uuid },
+    Stop,
+}
+
+#[derive(Deserialize)]
+struct CurrentReply {
+    status: CurrentStatus,
+}
+
+#[derive(Deserialize)]
+struct CurrentStatus {
+    instance: Option<InstanceMetadata>,
+}
+
+#[derive(Deserialize)]
+struct InstanceMetadata {
+    nonce: Uuid,
+    protocol_version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EngineResponse {
+    PromptReport {
+        outcome: CommandOutcome,
+        #[serde(default)]
+        failure: Option<Value>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Error { code: String, message: String },
+    Busy { owner: Value },
+    Accepted,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandOutcome {
+    Completed,
+    Planned,
+    AppliedUnverified,
+    Cancelled,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRunResult {
+    pub outcome: CommandOutcome,
+    pub text: Option<String>,
+    pub failure: Option<Value>,
+    pub duration_ms: u64,
+}
+
+#[cfg(windows)]
+mod windows_transport {
+    use super::*;
+    use std::{io::{AsyncReadExt, AsyncWriteExt}, os::windows::io::AsRawHandle};
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn GetTokenInformation(token: *mut c_void, class: i32, data: *mut c_void, size: u32, used: *mut u32) -> i32;
+        fn ConvertSidToStringSidA(sid: *mut c_void, text: *mut *mut i8) -> i32;
+        fn GetSecurityInfo(handle: *mut c_void, kind: i32, info: u32, owner: *mut *mut c_void,
+            group: *mut *mut c_void, dacl: *mut *mut c_void, sacl: *mut *mut c_void,
+            descriptor: *mut *mut c_void) -> u32;
+        fn EqualSid(first: *mut c_void, second: *mut c_void) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+
+    fn current_user_sid() -> io::Result<String> {
+        // GetCurrentProcessToken() is the Windows pseudo-handle -4.
+        let token = -4isize as *mut c_void;
+        let mut data = [0usize; 2 + 68usize.div_ceil(std::mem::size_of::<usize>())];
+        let mut used = 0u32;
+        // SAFETY: data is aligned and large enough for TOKEN_USER and a maximum-sized SID.
+        unsafe {
+            if GetTokenInformation(token, 1, data.as_mut_ptr().cast(), std::mem::size_of_val(&data) as u32, &mut used) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let sid = *(data.as_ptr().cast::<*mut c_void>());
+            let mut sid_text = std::ptr::null_mut();
+            if ConvertSidToStringSidA(sid, &mut sid_text) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let result = CStr::from_ptr(sid_text).to_string_lossy().into_owned();
+            LocalFree(sid_text.cast());
+            Ok(result)
+        }
+    }
+
+    fn verify_pipe_owner(pipe: &NamedPipeClient, user_sid: &str) -> io::Result<()> {
+        const SE_KERNEL_OBJECT: i32 = 6;
+        const OWNER_SECURITY_INFORMATION: u32 = 1;
+        let token = -4isize as *mut c_void;
+        let mut token_data = [0usize; 2 + 68usize.div_ceil(std::mem::size_of::<usize>())];
+        let mut used = 0u32;
+        // SAFETY: the token buffer is aligned and the pipe handle remains open during the check.
+        unsafe {
+            if GetTokenInformation(token, 1, token_data.as_mut_ptr().cast(), std::mem::size_of_val(&token_data) as u32, &mut used) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let user = *(token_data.as_ptr().cast::<*mut c_void>());
+            let mut owner = std::ptr::null_mut();
+            let mut descriptor = std::ptr::null_mut();
+            let error = GetSecurityInfo(pipe.as_raw_handle().cast(), SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+                &mut owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut descriptor);
+            if error != 0 {
+                return Err(io::Error::from_raw_os_error(error as i32));
+            }
+            let same_owner = !owner.is_null() && EqualSid(owner, user) != 0;
+            LocalFree(descriptor);
+            if !same_owner {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "DeskDive IPC pipe owner does not match the current Windows user"));
+            }
+            let mut sid_text = std::ptr::null_mut();
+            if ConvertSidToStringSidA(user, &mut sid_text) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let actual_sid = CStr::from_ptr(sid_text).to_string_lossy().into_owned();
+            LocalFree(sid_text.cast());
+            if actual_sid != user_sid {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "DeskDive IPC SID changed during connection"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn connect() -> io::Result<NamedPipeClient> {
+        let sid = current_user_sid()?;
+        let endpoint = format!(r"\\.\pipe\deskdive-ipc-{sid}");
+        if !endpoint.starts_with(r"\\.\pipe\deskdive-ipc-") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid DeskDive IPC endpoint"));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match ClientOptions::new().open(&endpoint) {
+                Ok(pipe) => {
+                    verify_pipe_owner(&pipe, &sid)?;
+                    return Ok(pipe);
+                }
+                Err(error) if error.raw_os_error() == Some(231) && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub(super) async fn exchange(request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
+        let wire = WireRequest { protocol_version: IPC_PROTOCOL_VERSION, request, jpeg_bin_v1: None };
+        let payload = rmp_serde::to_vec_named(&wire).map_err(|error| format!("IPC encode failed: {error}"))?;
+        if payload.len() > MAX_REQUEST_BYTES {
+            return Err("IPC request exceeds the 1 MiB Engine limit".into());
+        }
+        let mut pipe = connect().await.map_err(|error| format!("DeskDive daemon pipe unavailable: {error}"))?;
+        let io = async {
+            pipe.write_all(&(payload.len() as u32).to_be_bytes()).await?;
+            pipe.write_all(&payload).await?;
+            pipe.flush().await?;
+            let mut header = [0u8; 4];
+            pipe.read_exact(&mut header).await?;
+            let size = u32::from_be_bytes(header) as usize;
+            if size > MAX_RESPONSE_BYTES {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Engine IPC response exceeds 64 MiB"));
+            }
+            let mut response = vec![0u8; size];
+            pipe.read_exact(&mut response).await?;
+            Ok::<Vec<u8>, io::Error>(response)
+        };
+        tokio::time::timeout(EXCHANGE_TIMEOUT, io).await
+            .map_err(|_| "DeskDive IPC request timed out".to_string())?
+            .map_err(|error| format!("DeskDive IPC exchange failed: {error}"))
+    }
+}
+
+#[cfg(windows)]
+async fn exchange(request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
+    windows_transport::exchange(request).await
+}
+
+#[cfg(not(windows))]
+async fn exchange(_request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
+    Err("Engine IPC v2 Desktop bridge is currently implemented for Windows only".into())
+}
+
+async fn read_instance() -> Result<InstanceMetadata, String> {
+    let bytes = exchange(EngineRequest::StatusCurrent).await?;
+    let reply: CurrentReply = rmp_serde::from_slice(&bytes)
+        .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))?;
+    let instance = reply.status.instance.ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
+    if instance.protocol_version != IPC_PROTOCOL_VERSION {
+        return Err(format!("DeskDive IPC protocol mismatch: expected v{IPC_PROTOCOL_VERSION}, received v{}", instance.protocol_version));
+    }
+    Ok(instance)
+}
+
+async fn ensure_daemon(executable: &Path) -> Result<InstanceMetadata, String> {
+    if let Ok(instance) = read_instance().await {
+        return Ok(instance);
+    }
+
+    let path = executable.to_path_buf();
+    let result = tokio::task::spawn_blocking(move || {
+        run_argv(&path, "daemon_start", &["daemon", "start"], DAEMON_START_TIMEOUT)
+    }).await.map_err(|error| format!("Daemon startup worker failed: {error}"))?;
+    if !result.ok && !result.stderr.to_lowercase().contains("already") {
+        return Err(format!("Could not start DeskDive daemon: {}", result.stderr.trim()));
+    }
+
+    let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
+    loop {
+        if let Ok(instance) = read_instance().await {
+            return Ok(instance);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("DeskDive daemon did not become ready after daemon start".into());
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+}
+
+/// Run one user prompt through the Engine's nonce-bound local IPC.
+/// The input is never passed to Command::arg or persisted by Desktop.
+pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Result<TaskRunResult, String> {
+    if prompt.trim().is_empty() {
+        return Err("Please enter a task before sending it.".into());
+    }
+    if prompt.len() > 256 * 1024 || prompt.contains('\0') {
+        return Err("Task text is invalid or exceeds the Engine's 256 KiB limit.".into());
+    }
+
+    let executable = resolve_engine(configured_path.as_deref())?;
+    let probe = {
+        let path = executable.clone();
+        tokio::task::spawn_blocking(move || run_kind(&path, "probe"))
+            .await.map_err(|error| format!("Engine probe worker failed: {error}"))?
+    };
+    if !probe.ok {
+        return Err(if probe.stderr.contains("ENGINE_NOT_FOUND") { probe.stderr } else { format!("DeskDive engine probe failed: {}", probe.stderr) });
+    }
+
+    let started = Instant::now();
+    let instance = ensure_daemon(&executable).await?;
+    let response = exchange(EngineRequest::PromptWithReport { text: &prompt, nonce: instance.nonce }).await?;
+    let result: EngineResponse = rmp_serde::from_slice(&response)
+        .map_err(|error| format!("Invalid DeskDive task response: {error}"))?;
+
+    match result {
+        EngineResponse::PromptReport { outcome, failure, text } => Ok(TaskRunResult {
+            outcome,
+            text,
+            failure,
+            duration_ms: started.elapsed().as_millis() as u64,
+        }),
+        EngineResponse::Error { code, message } => Err(format!("DeskDive rejected the task ({code}): {message}")),
+        EngineResponse::Busy { owner } => Err(format!("DeskDive is busy (owner: {owner}). Finish or stop the active operation first.")),
+        EngineResponse::Accepted => Err("DeskDive returned an unexpected acknowledgement for a task request.".into()),
+    }
+}
+
+/// Stop the current Engine-owned session operation. The Engine retains control
+/// over approval, physical takeover and resource release semantics.
+pub async fn stop() -> Result<(), String> {
+    let response = exchange(EngineRequest::Stop).await?;
+    match rmp_serde::from_slice::<EngineResponse>(&response)
+        .map_err(|error| format!("Invalid DeskDive stop response: {error}"))? {
+        EngineResponse::Accepted => Ok(()),
+        EngineResponse::Error { code, message } => Err(format!("DeskDive could not stop the operation ({code}): {message}")),
+        EngineResponse::Busy { owner } => Err(format!("DeskDive is busy (owner: {owner})")),
+        _ => Err("DeskDive returned an unexpected stop response.".into()),
+    }
+}
