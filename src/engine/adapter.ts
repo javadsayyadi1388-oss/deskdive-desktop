@@ -16,6 +16,8 @@ import type {
   ProviderRequest,
   ManagementResult,
   CredentialRequest,
+  ActivityQuery,
+  RecordingRequest,
   HealthCheck,
   Json,
 } from "./types";
@@ -458,6 +460,29 @@ export async function manageEngineCredential(
   configuredPath = "",
 ): Promise<ManagementResult> {
   return invoke<ManagementResult>("engine_credential_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Read Engine History or Usage for a validated number of days. */
+export async function queryEngineActivity(
+  request: ActivityQuery,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  const days = Math.max(1, Math.min(365, Math.floor(request.days)));
+  return invoke<ManagementResult>("engine_activity_query", {
+    request: { area: request.area, days },
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Start, inspect or stop the Engine-owned recording lifecycle. */
+export async function controlEngineRecording(
+  request: RecordingRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_recording_control", {
     request,
     configuredPath: configuredPath.trim() || null,
   });
