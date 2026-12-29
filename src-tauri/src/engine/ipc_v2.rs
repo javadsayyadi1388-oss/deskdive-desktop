@@ -60,7 +60,7 @@ enum EngineRequest<'a> {
     RecordStop,
     RecordStatus,
     Shutdown,
-    External,
+    External(serde_json::Value),
 }
 
 #[derive(Deserialize)]
@@ -94,11 +94,15 @@ struct InstanceMetadata {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EngineResponse {
-    SessionEvents,
+    SessionEvents(serde_json::Value),
     Status(CurrentStatus),
-    Shell,
+    Shell {
+        outcome: Option<serde_json::Value>,
+        text: Option<String>,
+        error: Option<String>,
+    },
     Accepted,
-    CommandOutcome,
+    CommandOutcome(serde_json::Value),
     PromptReport {
         outcome: CommandOutcome,
         #[serde(default)]
@@ -107,16 +111,16 @@ enum EngineResponse {
         text: Option<String>,
     },
     Submitted,
-    SubmitCapabilities,
-    SubmittedWithOptions,
-    Planned,
+    SubmitCapabilities { options: bool, #[serde(default)] desktop_post_v1: bool },
+    SubmittedWithOptions(serde_json::Value),
+    Planned { #[serde(default)] observation_id: Option<u64>, #[serde(default)] planned_steps: Option<usize> },
     Busy { owner: Value },
-    Observation,
-    ObservationUnchanged,
-    Settings,
-    Reset,
-    Memory,
-    Recording,
+    Observation(serde_json::Value),
+    ObservationUnchanged(serde_json::Value),
+    Settings(serde_json::Value),
+    Reset(serde_json::Value),
+    Memory { profile: serde_json::Value, revision: serde_json::Value, entries: Vec<String> },
+    Recording(serde_json::Value),
     Error { code: String, message: String },
     External,
 }
@@ -201,6 +205,15 @@ pub struct TaskRunResult {
     pub text: Option<String>,
     pub failure: Option<Value>,
     pub duration_ms: u64,
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionControlResult {
+    pub action: String,
+    pub accepted: bool,
+    pub reset_outcome: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -441,6 +454,31 @@ pub async fn status() -> Result<TaskStatus, String> {
         state: current.session.state,
         pause_cause: current.session.pause_cause.map(EnginePauseCause::label),
     })
+}
+
+
+/// Send one of the pinned Engine's closed Session control operations.
+/// The Engine retains authority over physical takeover and approval gates.
+pub async fn control_session(action: &str) -> Result<SessionControlResult, String> {
+    let (request, label) = match action {
+        "pause" => (EngineRequest::Pause, "pause"),
+        "resume" => (EngineRequest::Resume, "resume"),
+        "reset" => (EngineRequest::ResetSession, "reset"),
+        _ => return Err("Unsupported Session action.".into()),
+    };
+    let bytes = exchange(request, STATUS_TIMEOUT).await?;
+    match rmp_serde::from_slice::<EngineResponse>(&bytes)
+        .map_err(|error| format!("Invalid DeskDive Session response: {error}"))? {
+        EngineResponse::Accepted => Ok(SessionControlResult {
+            action: label.into(), accepted: true, reset_outcome: None,
+        }),
+        EngineResponse::Reset(outcome) if label == "reset" => Ok(SessionControlResult {
+            action: label.into(), accepted: true, reset_outcome: Some(outcome),
+        }),
+        EngineResponse::Error { code, message } => Err(format!("DeskDive rejected Session {label} ({code}): {message}")),
+        EngineResponse::Busy { owner } => Err(format!("DeskDive Session is busy (owner: {owner}).")),
+        _ => Err(format!("DeskDive returned an unexpected response to Session {label}.")),
+    }
 }
 
 /// Stop the current Engine-owned session operation. The Engine retains control
