@@ -88,7 +88,8 @@ pub struct TaskRunResult {
 #[cfg(windows)]
 mod windows_transport {
     use super::*;
-    use std::{io::{AsyncReadExt, AsyncWriteExt}, os::windows::io::AsRawHandle};
+    use std::os::windows::io::AsRawHandle;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
     #[link(name = "advapi32")]
