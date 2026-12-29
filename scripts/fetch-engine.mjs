@@ -93,13 +93,12 @@ async function main() {
   const extractDir = path.join(tmp, "extracted");
   fs.mkdirSync(extractDir);
   if (asset.archive.endsWith(".zip")) {
-    if (process.platform === "win32") {
-      execFileSync("powershell", ["-NoProfile", "-Command",
-        `Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${extractDir}' -Force`],
-        { stdio: "inherit" });
-    } else {
-      execFileSync("unzip", ["-o", archivePath, "-d", extractDir], { stdio: "inherit" });
-    }
+    // Use bsdtar on every platform instead of PowerShell Expand-Archive.
+    // Expand-Archive has been observed to fail on current Windows runners
+    // while calling an incompatible ZipFileExtensions overload.
+    // Windows hosted runners include tar.exe (bsdtar), which handles ZIP
+    // archives without relying on the PowerShell archive module.
+    execFileSync("tar", ["-xf", archivePath, "-C", extractDir], { stdio: "inherit" });
   } else {
     execFileSync("tar", ["-xzf", archivePath, "-C", extractDir], { stdio: "inherit" });
   }
