@@ -1224,7 +1224,14 @@ mod tests {
             }),
             jpeg_bin_v1: None,
         }).unwrap();
-        let expected = rmp_serde::to_vec_named(&WireRequest {
+        #[derive(Serialize)]
+        struct ExpectedUpdateSettingsWire {
+            protocol_version: u32,
+            request: Expected,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            jpeg_bin_v1: Option<Uuid>,
+        }
+        let expected = rmp_serde::to_vec_named(&ExpectedUpdateSettingsWire {
             protocol_version: IPC_PROTOCOL_VERSION,
             request: Expected::UpdateSettings(RuntimeSettingsPatch {
                 mode: Some("dry_run".into()), ..Default::default()
