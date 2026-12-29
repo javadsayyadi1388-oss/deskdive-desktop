@@ -1608,3 +1608,140 @@ html.deskdive-notch-window body {
   .workspace-task-form textarea,
   .workspace-shortcut { transition: none; }
 }
+
+
+
+/* Explicit, Engine-owned desktop observations */
+.live-observation-stack { display: grid; gap: 14px; margin-top: 16px; }
+.live-observation-toolbar,
+.live-health-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.live-observation-toolbar > div:first-child,
+.live-health-heading > div {
+  display: grid;
+  gap: 5px;
+}
+.live-observation-toolbar > div:first-child strong,
+.live-health-heading > div strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.live-observation-toolbar > div:first-child small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.live-observation-actions {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.live-observation-actions label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.live-observation-actions select {
+  min-width: 180px;
+  height: 37px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.live-observation-frame {
+  overflow: hidden;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #070D11;
+  box-shadow: var(--shadow);
+}
+.live-observation-frame img {
+  display: block;
+  width: 100%;
+  max-height: min(68vh, 760px);
+  object-fit: contain;
+  background: #070D11;
+}
+.live-observation-frame figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 9px 12px;
+  border-top: 1px solid rgba(255,255,255,.09);
+  background: #111C22;
+  color: #A7B9C1;
+  font: 10px var(--font-mono, ui-monospace, monospace);
+}
+.live-observation-meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.live-observation-meta > div {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.live-observation-meta small {
+  color: var(--muted);
+  font: 9px var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .06em;
+}
+.live-observation-meta strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 11px;
+}
+.live-observation-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-height: 260px;
+  padding: 34px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+  color: var(--accent);
+  text-align: center;
+}
+.live-observation-empty strong { color: var(--text); font-size: 14px; }
+.live-observation-empty p {
+  max-width: 520px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.live-health-panel {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+@media (max-width: 680px) {
+  .live-observation-actions { width: 100%; }
+  .live-observation-actions label { flex: 1; }
+  .live-observation-actions select { width: 100%; min-width: 0; }
+  .live-observation-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .live-observation-frame figcaption { font-size: 9px; }
+}
