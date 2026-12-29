@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import { controlEngineRecording, queryEngineActivity, redact, redactValue } from "../engine/adapter";
 import type { Json, ManagementResult } from "../engine/types";
-import { filterHistoryRecords, paginateItems } from "./activity-utils";
+import {
+  filterHistoryRecords,
+  paginateItems,
+  recordingStatusRecord,
+  reportedRecordingActive,
+} from "./activity-utils";
 import { useApp } from "../state/AppState";
 
 type ActivityTab = "history" | "usage" | "recording";
@@ -130,13 +135,10 @@ export function ActivityDataControls() {
     if (!bridge || !connected) return;
     try {
       const result = await controlEngineRecording({ action: "status" }, prefs.enginePath);
-      const data = recordOf(result.data);
-      const state = String(data.state ?? data.status ?? "").toLowerCase();
-      const active = data.active === true || data.recording === true || state === "recording" || state === "active";
+      const data = recordingStatusRecord(result.data);
+      const active = reportedRecordingActive(result.data);
       setRecording(data);
-      if (state || typeof data.active === "boolean" || typeof data.recording === "boolean") {
-        setRecordingActive(active);
-      }
+      if (active !== null) setRecordingActive(active);
       setError("");
     } catch (reason) {
       if (!quiet) setError(redact(reason instanceof Error ? reason.message : String(reason)).slice(0, 600));
