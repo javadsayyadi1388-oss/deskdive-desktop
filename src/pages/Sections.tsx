@@ -9,6 +9,7 @@ import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
+import { VoiceManagement } from "./VoiceManagement";
 import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction, EngineObservationResult } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
@@ -518,26 +519,7 @@ export function ModelsVoice() {
   const { t, lang, connected, facts, runKind, pushToast } = useApp();
   const [tab, setTab] = useTab("models", "models");
   const meta = head("models");
-  const [mic, setMic] = useState<"idle" | "testing" | "ok" | "denied">("idle");
   const [busy, setBusy] = useState(false);
-
-  const testMic = async () => {
-    setMic("testing");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((track) => track.stop());
-      setMic("ok");
-    } catch { setMic("denied"); }
-  };
-  const speak = () => {
-    if (!("speechSynthesis" in window)) {
-      pushToast("warning", t("Speech output unavailable", "خروجی گفتار در دسترس نیست"));
-      return;
-    }
-    const utter = new SpeechSynthesisUtterance(lang === "fa" ? "سلام، دسک‌دایو آماده است." : "Hello, DeskDive is ready.");
-    utter.lang = lang === "fa" ? "fa-IR" : "en-US";
-    window.speechSynthesis.speak(utter);
-  };
 
   return (
     <section className="page">
@@ -549,23 +531,7 @@ export function ModelsVoice() {
         { id: "voice", en: "Voice", fa: "صدا" },
       ]} />
       {tab === "providers" ? <ProviderManagement /> : tab === "credentials" ? <CredentialManagement /> : tab === "voice" ? (
-        <div className="list">
-          <Row icon="mic" title={t("Microphone (this computer)", "میکروفون (همین کامپیوتر)")}
-            detail={mic === "ok" ? t("Access granted and released.", "دسترسی داده و آزاد شد.")
-              : mic === "denied" ? t("Blocked by the browser/OS. Allow it, then test again.", "مرورگر/سیستم مسدودش کرده. اجازه دهید و دوباره تست کنید.")
-              : t("Tested locally; nothing is recorded or sent.", "محلی تست می‌شود؛ چیزی ضبط یا ارسال نمی‌شود.")}
-            end={<button className="btn btn-small" onClick={() => void testMic()} disabled={mic === "testing"}>
-              {mic === "testing" ? t("Testing…", "در حال تست…") : t("Test", "تست")}</button>} />
-          <Row icon="wave" title={t("Speech output (this computer)", "خروجی گفتار (همین کامپیوتر)")}
-            detail={t("Uses the system voice. Engine voice settings are reported by doctor.", "از صدای سیستم استفاده می‌کند. تنظیمات صدای موتور را doctor گزارش می‌دهد.")}
-            end={<button className="btn btn-small" onClick={speak}>{t("Play sample phrase", "پخش جملهٔ نمونه")}</button>} />
-          <Row icon="voice" title={t("Engine microphone", "میکروفون موتور")}
-            detail={connected ? <span dir="auto">{facts.microphone.detail}</span> : t("Engine not connected — not reported.", "موتور وصل نیست — گزارش نشده.")}
-            end={<Badge tone={connected ? checkTone(facts.microphone.state) : "neutral"}>{checkLabel(connected ? facts.microphone.state : "unknown", lang)}</Badge>} />
-          <Row icon="database" title={t("Recordings", "ضبط‌ها")}
-            detail={connected ? <span dir="auto">{facts.recording.detail}</span> : t("Engine not connected — not reported.", "موتور وصل نیست — گزارش نشده.")}
-            end={<Badge tone={connected ? checkTone(facts.recording.state) : "neutral"}>{checkLabel(connected ? facts.recording.state : "unknown", lang)}</Badge>} />
-        </div>
+        <VoiceManagement />
       ) : !connected ? <EngineEmpty /> : facts.roles.length === 0 ? (
         <EmptyState title={t("No model roles reported", "هیچ نقش مدلی گزارش نشد")}
           body={t("The doctor report contained no model roles. Configure a local Ollama model or an API key through the engine, then refresh.",
