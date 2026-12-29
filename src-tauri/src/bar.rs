@@ -1,37 +1,27 @@
-//! Floating bar window + global shortcut (plan §5).
-//!
-//! The bar window itself (transparent, always-on-top, undecorated,
-//! skip-taskbar, initially hidden, `index.html#/bar`) is declared in
-//! `tauri.conf.json`. This module owns showing/hiding it, positioning it
-//! bottom-center of the primary monitor, and the Ctrl+Alt+G toggle.
+//! Independent top-center Dynamic Notch window and global shortcut.
 
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 pub const BAR_LABEL: &str = "bar";
 pub const MAIN_LABEL: &str = "main";
-/// Gap between the bar and the bottom edge of the monitor, in logical px.
-const BOTTOM_MARGIN: f64 = 24.0;
+const TOP_MARGIN: f64 = 10.0;
 
 pub fn bar_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(BAR_LABEL)
 }
 
-/// Bottom-center position for a window of `window_size` on a monitor at
-/// `monitor_pos` with `monitor_size`, all in physical pixels. Pure, so the
-/// geometry can be reasoned about (and tested) without a display.
-pub fn bottom_center(
+pub fn top_center(
     monitor_pos: (i32, i32),
     monitor_size: (u32, u32),
     window_size: (u32, u32),
     margin_px: i32,
 ) -> (i32, i32) {
     let x = monitor_pos.0 + (monitor_size.0 as i32 - window_size.0 as i32) / 2;
-    let y = monitor_pos.1 + monitor_size.1 as i32 - window_size.1 as i32 - margin_px;
-    (x, y)
+    (x, monitor_pos.1 + margin_px)
 }
 
-fn position_bottom_center(window: &WebviewWindow) {
+fn position_top_center(window: &WebviewWindow) {
     let Ok(Some(monitor)) = window.primary_monitor() else {
         return;
     };
@@ -39,20 +29,49 @@ fn position_bottom_center(window: &WebviewWindow) {
         return;
     };
     let scale = monitor.scale_factor();
-    let (x, y) = bottom_center(
+    let (x, y) = top_center(
         (monitor.position().x, monitor.position().y),
         (monitor.size().width, monitor.size().height),
         (window_size.width, window_size.height),
-        (BOTTOM_MARGIN * scale) as i32,
+        (TOP_MARGIN * scale) as i32,
     );
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
-/// Show the bar, repositioned bottom-center, and give it focus so the
-/// user can type immediately.
+fn dimensions(mode: &str) -> Option<(f64, f64)> {
+    match mode {
+        "idle" => Some((420.0, 56.0)),
+        "expanded" => Some((720.0, 176.0)),
+        "working" => Some((640.0, 148.0)),
+        _ => None,
+    }
+}
+
+/// Resize the bar using only predefined modes and keep it top-center.
+/// This command never focuses the window.
+pub fn resize_bar(app: &AppHandle, mode: &str) -> Result<(), String> {
+    let (width, height) = dimensions(mode)
+        .ok_or_else(|| "Unsupported Dynamic Notch size mode".to_string())?;
+    let window = bar_window(app).ok_or_else(|| "Dynamic Notch window is unavailable".to_string())?;
+    window.set_size(LogicalSize::new(width, height)).map_err(|error| error.to_string())?;
+    position_top_center(&window);
+    Ok(())
+}
+
+/// Show the compact Notch without taking focus at application startup.
+pub fn show_bar_idle(app: &AppHandle) {
+    if let Some(window) = bar_window(app) {
+        let _ = window.set_size(LogicalSize::new(420.0, 56.0));
+        position_top_center(&window);
+        let _ = window.show();
+    }
+}
+
+/// Show the Notch from its global shortcut and focus it for text entry.
 pub fn show_bar(app: &AppHandle) {
     if let Some(window) = bar_window(app) {
-        position_bottom_center(&window);
+        let _ = window.set_size(LogicalSize::new(420.0, 56.0));
+        position_top_center(&window);
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -74,7 +93,6 @@ pub fn toggle_bar(app: &AppHandle) {
     }
 }
 
-/// Show (and focus) the main window; used by the tray menu.
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
         let _ = window.unminimize();
@@ -83,38 +101,35 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// The default global shortcut: Ctrl+Alt+G.
 pub fn toggle_shortcut() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyG)
 }
 
-/// Register Ctrl+Alt+G. Failure (another app owns the chord) is logged,
-/// not fatal: the tray menu can still show the bar.
 pub fn register_shortcut(app: &AppHandle) {
-    if let Err(err) = app.global_shortcut().register(toggle_shortcut()) {
-        eprintln!("deskdive-desktop: could not register Ctrl+Alt+G: {err}");
+    if let Err(error) = app.global_shortcut().register(toggle_shortcut()) {
+        eprintln!("deskdive-desktop: could not register Ctrl+Alt+G: {error}");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::bottom_center;
+    use super::{dimensions, top_center};
 
     #[test]
-    fn bottom_center_on_primary_monitor() {
-        // 1920x1080 monitor at origin, 560x180 bar, 24px margin.
-        assert_eq!(
-            bottom_center((0, 0), (1920, 1080), (560, 180), 24),
-            (680, 876)
-        );
+    fn top_center_on_primary_monitor() {
+        assert_eq!(top_center((0, 0), (1920, 1080), (420, 56), 10), (750, 10));
     }
 
     #[test]
-    fn bottom_center_respects_monitor_offset() {
-        // Second monitor to the right, scaled coordinates already physical.
-        assert_eq!(
-            bottom_center((1920, 0), (2560, 1440), (1120, 360), 48),
-            (1920 + 720, 1440 - 360 - 48)
-        );
+    fn top_center_respects_monitor_offset() {
+        assert_eq!(top_center((1920, 0), (2560, 1440), (640, 148), 20), (2880, 20));
+    }
+
+    #[test]
+    fn only_supported_dynamic_notch_sizes_are_available() {
+        assert_eq!(dimensions("idle"), Some((420.0, 56.0)));
+        assert_eq!(dimensions("expanded"), Some((720.0, 176.0)));
+        assert_eq!(dimensions("working"), Some((640.0, 148.0)));
+        assert_eq!(dimensions("unknown"), None);
     }
 }
