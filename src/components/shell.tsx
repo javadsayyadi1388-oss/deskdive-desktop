@@ -44,7 +44,7 @@ export function WorkspaceDock() {
 }
 
 /** Top-level controls stay light; contextual details live in the optional inspector. */
-export function TopBar({ onOpenInspector }: { onOpenInspector: () => void }) {
+export function TopBar({ onOpenInspector, onOpenCommandPalette }: { onOpenInspector: () => void; onOpenCommandPalette: () => void }) {
   const { t, prefs, setPrefs, refreshEngine, probing, route } = useApp();
   const meta = route !== "bar" ? ROUTE_META[route] : null;
   return (
@@ -60,6 +60,10 @@ export function TopBar({ onOpenInspector }: { onOpenInspector: () => void }) {
       </div>
       <span className="topbar-spacer"/>
       <EngineBadge/>
+      <button className="icon-btn" data-command-palette-trigger="true" aria-keyshortcuts="Control+K Meta+K"
+        aria-label={t("Open command palette", "باز کردن فهرست فرمان‌ها")}
+        title={t("Command palette · Ctrl+K / Cmd+K", "فهرست فرمان‌ها · Ctrl+K / Cmd+K")}
+        onClick={onOpenCommandPalette}><Icon name="command" size={17}/></button>
       <button className="icon-btn" aria-label={t("Open context inspector", "باز کردن اطلاعات زمینه‌ای")}
         title={t("Context inspector", "اطلاعات زمینه‌ای")} onClick={onOpenInspector}>
         <Icon name="panelRight" size={17}/>
