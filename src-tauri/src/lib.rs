@@ -27,7 +27,7 @@ pub mod bar;
 pub mod tray;
 
 #[cfg(feature = "gui")]
-mod gui {
+pub(crate) mod gui {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
@@ -69,6 +69,10 @@ mod gui {
 
     fn selected_monitor_key(state: &AppState) -> Option<String> {
         state.selected_monitor_key.lock().unwrap().clone()
+    }
+
+    pub(crate) fn selected_monitor_key_for_app(app: &AppHandle) -> Option<String> {
+        app.state::<AppState>().selected_monitor_key.lock().unwrap().clone()
     }
 
     fn remember_configured(state: &AppState, configured_path: &Option<String>) {
