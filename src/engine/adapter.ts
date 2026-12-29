@@ -241,7 +241,7 @@ export function extractFacts(doctor: Json | null): EngineFacts {
   const recording = fact(safeDoctor, ["recording", "recordings"]);
   const mcp = fact(safeDoctor, ["mcp", "mcp_server", "clients"]);
   const models = fact(safeDoctor, ["models", "inference", "providers"]);
-  const roles = extractRoles(doctor);
+  const roles = extractRoles(safeDoctor);
   const checks = buildChecks([
     { id: "engine", group: "engine", fact: normalizeStatus(traceValue(safeDoctor, ["engine", "ready"]) ?? (doctor ? "reported" : undefined)) },
     { id: "daemon", group: "engine", fact: daemon },
