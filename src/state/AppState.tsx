@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  EngineError, connectHost as bridgeConnect, extractFacts, isBridge, probeEngine,
+  EngineError, connectHost as bridgeConnect, disconnectHost as bridgeDisconnect, extractFacts, isBridge, probeEngine,
   redact, redactValue, runEngine, safeJson, startEventStream,
   type ConnectHost, type EventStreamHandle,
 } from "../engine/adapter";
@@ -74,6 +74,7 @@ interface Ctx {
   refreshEngine: () => Promise<void>;
   runKind: (kind: EngineCommandKind) => Promise<EngineRunResult | null>;
   connect: (host: ConnectHost) => Promise<EngineRunResult | null>;
+  disconnect: (host: ConnectHost) => Promise<EngineRunResult | null>;
   toggleStream: () => Promise<void>; clearEvents: () => void;
   toasts: ToastItem[]; pushToast: (tone: ToastItem["tone"], title: string, detail?: string) => void;
   confirm: ConfirmRequest | null; askConfirm: (c: ConfirmRequest) => void; closeConfirm: () => void;
@@ -212,6 +213,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [bridge, prefs.enginePath, pushToast, record, t]);
 
+  const disconnect = useCallback(async (host: ConnectHost): Promise<EngineRunResult | null> => {
+    if (!bridge) {
+      pushToast("warning", t("Engine not connected", "موتور وصل نیست"),
+        t("Disconnecting a host needs the installed desktop app.", "قطع اتصال میزبان به برنامهٔ دسکتاپ نصب‌شده نیاز دارد."));
+      return null;
+    }
+    try {
+      const result = await bridgeDisconnect(host, prefs.enginePath);
+      record(`disconnect:${host}`, `deskdive disconnect ${host}`, result);
+      pushToast(result.ok ? "success" : "error",
+        result.ok ? t(`Disconnected ${host}`, `${host} قطع شد`) : t(`Could not disconnect ${host}`, `قطع اتصال ${host} ناموفق بود`),
+        redact(result.stderr || result.stdout).slice(0, 220) || undefined);
+      return result;
+    } catch (error) {
+      pushToast("error", t("Engine error", "خطای موتور"), error instanceof EngineError ? error.shape.userMessage : String(error));
+      return null;
+    }
+  }, [bridge, prefs.enginePath, pushToast, record, t]);
+
+
   const toggleStream = useCallback(async () => {
     if (streamRef.current) {
       await streamRef.current.stop().catch(() => undefined);
@@ -242,12 +263,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     prefs, setPrefs, lang: prefs.lang, t, route, navigate,
     connected: probe?.phase === "ready", bridge, probe, probing,
     doctor, doctorAt, facts: extractFacts(doctor), history, events, streamState, streamError,
-    refreshEngine, runKind, connect, toggleStream,
+    refreshEngine, runKind, connect, disconnect, toggleStream,
     clearEvents: () => setEvents([]),
     toasts, pushToast, confirm, askConfirm: setConfirm, closeConfirm: () => setConfirm(null),
     onboardingOpen, setOnboardingOpen, mobileNavOpen, setMobileNavOpen,
   }), [prefs, setPrefs, t, route, navigate, bridge, probe, probing, doctor, doctorAt, history, events,
-    streamState, streamError, refreshEngine, runKind, connect, toggleStream, toasts, pushToast,
+    streamState, streamError, refreshEngine, runKind, connect, disconnect, toggleStream, toasts, pushToast,
     confirm, onboardingOpen, mobileNavOpen]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
