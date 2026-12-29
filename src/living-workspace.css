@@ -2556,3 +2556,18 @@ html.deskdive-notch-window body {
 @media (prefers-reduced-motion: reduce) {
   .notch-recording-indicator > i { box-shadow: none; }
 }
+
+
+.recording-indicator.is-unknown {
+  border-color: rgba(210, 165, 86, .4);
+  background: rgba(210, 165, 86, .08);
+  color: #C89F59;
+}
+.recording-indicator.is-unknown i { background: currentColor; }
+.recording-status-warning {
+  align-self: center;
+  max-width: 460px;
+  color: var(--warning);
+  font-size: 10px;
+  line-height: 1.65;
+}
