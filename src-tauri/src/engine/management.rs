@@ -110,20 +110,48 @@ fn validate_provider_fields(fields: &ProviderFields) -> Result<(), String> {
     Ok(())
 }
 
+fn redact_url_userinfo(value: &str) -> String {
+    let Some((scheme, rest)) = value.split_once("://") else { return value.to_string(); };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let Some(at) = authority.rfind('@') else { return value.to_string(); };
+    format!("{scheme}://[REDACTED]@{}{}", &authority[at + 1..], &rest[authority_end..])
+}
+
+fn sanitize_management_value(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for (key, item) in object.iter_mut() {
+                let key = key.to_ascii_lowercase();
+                if matches!(key.as_str(), "api_key" | "api_key_value" | "access_token" | "refresh_token" | "token" | "password" | "secret" | "authorization" | "auth_header") {
+                    *item = Value::String("[REDACTED]".into());
+                } else {
+                    sanitize_management_value(item);
+                }
+            }
+        }
+        Value::Array(items) => for item in items { sanitize_management_value(item); },
+        Value::String(text) => *text = redact_url_userinfo(text),
+        _ => {}
+    }
+}
+
 fn parse_result(action: &str, result: super::types::EngineRunResult) -> Result<ManagementResult, String> {
     if !result.ok {
-        return Err(format!("DeskDive {action} failed: {}", result.stderr.trim()));
+        return Err(format!("DeskDive {action} failed (exit code {}). Review Engine diagnostics for details.",
+            result.code.map(|code| code.to_string()).unwrap_or_else(|| "unavailable".into())));
     }
-    let data = serde_json::from_str::<Value>(&result.stdout).ok();
+    let mut data = serde_json::from_str::<Value>(&result.stdout).ok();
+    if let Some(value) = data.as_mut() { sanitize_management_value(value); }
+    let output = data.as_ref().map(Value::to_string).unwrap_or_else(|| "Engine operation completed.".into());
     Ok(ManagementResult {
-        action: action.to_string(),
-        ok: true,
-        data,
-        output: result.stdout,
-        duration_ms: result.duration_ms,
+        action: action.to_string(), ok: true, data, output, duration_ms: result.duration_ms,
     })
 }
 
+fn valid_credential_secret(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 16 * 1024 && !value.contains(['\r', '\n', '\0'])
+}
 fn execute_provider_args(executable: &Path, action: &str, args: &[String]) -> Result<ManagementResult, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = run_argv(executable, "provider", &refs, MANAGEMENT_TIMEOUT);
@@ -252,10 +280,7 @@ pub fn credential_manage(
         }
         "set" => {
             let secret = request.secret.ok_or("Credential value is required.")?;
-            if secret.trim().is_empty()
-                || secret.len() > 16 * 1024
-                || secret.contains(['\r', '\n', '\0'])
-            {
+            if !valid_credential_secret(&secret) {
                 return Err("Credential must be a nonempty single-line value up to 16 KiB.".into());
             }
             let mut payload = Zeroizing::new(secret.into_bytes());
@@ -345,8 +370,27 @@ mod tests {
 
     #[test]
     fn credential_input_rejects_multiline_or_oversized_values() {
-        for value in ["", "one\ntwo", "one\rtwo", "one\0two"] {
-            assert!(value.trim().is_empty() || value.contains(['\r', '\n', '\0']));
+        assert!(valid_credential_secret("token-example"));
+        for value in ["", "   ", "one\ntwo", "one\rtwo", "one\0two"] {
+            assert!(!valid_credential_secret(value), "accepted invalid credential input: {value:?}");
         }
+        assert!(!valid_credential_secret(&"x".repeat(16 * 1024 + 1)));
+    }
+
+    #[test]
+    fn management_payload_redacts_secret_fields_and_url_userinfo() {
+        let mut value = serde_json::json!({
+            "providers": { "remote": {
+                "endpoint": "https://user:pass@example.com/v1",
+                "api_key_env": "OPENAI_API_KEY",
+                "credential_name": "openai_token"
+            }},
+            "authorization": "Bearer do-not-leak"
+        });
+        sanitize_management_value(&mut value);
+        assert_eq!(value["providers"]["remote"]["endpoint"], "https://[REDACTED]@example.com/v1");
+        assert_eq!(value["providers"]["remote"]["api_key_env"], "OPENAI_API_KEY");
+        assert_eq!(value["providers"]["remote"]["credential_name"], "openai_token");
+        assert_eq!(value["authorization"], "[REDACTED]");
     }
 }
