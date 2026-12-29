@@ -26,17 +26,40 @@ struct WireRequest<'a> {
     jpeg_bin_v1: Option<Uuid>,
 }
 
+// IMPORTANT: MessagePack enum variants use their ordinal index in the
+// upstream v0.5.2 IpcRequest enum. Keep this complete order aligned with
+// src/daemon/ipc.rs; payloads are only needed for the three operations below.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum EngineRequest<'a> {
+    ReadSessionEvents { after: u64 },
+    Status,
     StatusCurrent,
+    Shell,
+    StopBound,
+    Prompt { text: String },
     PromptWithReport { text: &'a str, nonce: Uuid },
+    Observe,
+    ObserveRoi,
+    ObserveSince,
+    Submit,
+    SubmitCapabilities,
+    SubmitWithOptions,
+    Pause,
+    Resume,
     Stop,
-}
-
-#[derive(Deserialize)]
-struct CurrentReply {
-    status: CurrentStatus,
+    ResetSession,
+    UpdateSettings,
+    ReplayHistory,
+    MemoryRead,
+    MemoryAppend,
+    MemoryForget,
+    MemoryReload,
+    RecordStart,
+    RecordStop,
+    RecordStatus,
+    Shutdown,
+    External,
 }
 
 #[derive(Deserialize)]
@@ -59,9 +82,17 @@ struct InstanceMetadata {
     protocol_version: u32,
 }
 
+// IMPORTANT: IpcResponse is also an ordinal-indexed MessagePack enum.
+// Preserve the upstream v0.5.2 variant order for Status, PromptReport,
+// Accepted, Busy and Error. Unused variants remain placeholders here.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EngineResponse {
+    SessionEvents,
+    Status(CurrentStatus),
+    Shell,
+    Accepted,
+    CommandOutcome,
     PromptReport {
         outcome: CommandOutcome,
         #[serde(default)]
@@ -69,9 +100,19 @@ enum EngineResponse {
         #[serde(default)]
         text: Option<String>,
     },
-    Error { code: String, message: String },
+    Submitted,
+    SubmitCapabilities,
+    SubmittedWithOptions,
+    Planned,
     Busy { owner: Value },
-    Accepted,
+    Observation,
+    ObservationUnchanged,
+    Settings,
+    Reset,
+    Memory,
+    Recording,
+    Error { code: String, message: String },
+    External,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -255,13 +296,17 @@ async fn exchange(_request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
 
 async fn read_status() -> Result<CurrentStatus, String> {
     let bytes = exchange(EngineRequest::StatusCurrent).await?;
-    let reply: CurrentReply = rmp_serde::from_slice(&bytes)
-        .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))?;
-    let instance = reply.status.instance.as_ref().ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
+    let status = match rmp_serde::from_slice::<EngineResponse>(&bytes)
+        .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))? {
+        EngineResponse::Status(status) => status,
+        EngineResponse::Error { code, message } => return Err(format!("DeskDive status failed ({code}): {message}")),
+        _ => return Err("DeskDive returned an unexpected response to StatusCurrent.".into()),
+    };
+    let instance = status.instance.as_ref().ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
     if instance.protocol_version != IPC_PROTOCOL_VERSION {
         return Err(format!("DeskDive IPC protocol mismatch: expected v{IPC_PROTOCOL_VERSION}, received v{}", instance.protocol_version));
     }
-    Ok(reply.status)
+    Ok(status)
 }
 
 async fn ensure_daemon(executable: &Path) -> Result<CurrentStatus, String> {
