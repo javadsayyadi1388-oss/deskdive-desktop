@@ -266,7 +266,7 @@ export default function FloatingBar() {
           <span className="notch-divider" />
           <span className={cx("notch-status-dot", "is-" + state)} />
           <span className="notch-status">{labels[state]}</span>
-          <Icon name="chevron-down" size={15} />
+          <Icon name="chevronDown" size={15} />
         </button>
       </div>
     );
@@ -286,7 +286,7 @@ export default function FloatingBar() {
             {sessionId && <code className="notch-session" title={t("Engine session ID", "شناسه نشست موتور")}>{sessionId.slice(0, 10)}</code>}
             <button className="notch-icon-btn" onClick={() => setCompact(true)}
               aria-label={t("Collapse Notch", "جمع‌کردن نوار")}>
-              <Icon name="chevron-up" size={16} />
+              <Icon name="chevronDown" size={16} className="is-rotated" />
             </button>
           </div>
         </header>
@@ -309,12 +309,12 @@ export default function FloatingBar() {
           </button>
           {busy ? (
             <button className="notch-stop-btn" onClick={() => void stop()} aria-label={t("Stop Engine task", "توقف کار موتور")}>
-              <Icon name="square" size={13} /><span>{t("Stop", "توقف")}</span>
+              <Icon name="stop" size={13} /><span>{t("Stop", "توقف")}</span>
             </button>
           ) : (
             <button className="notch-send-btn" disabled={!requestText.trim()} onClick={() => void submit()}
               aria-label={t("Send task to Engine", "ارسال کار به موتور")}>
-              <Icon name="arrow-up" size={17} />
+              <Icon name="send" size={17} />
             </button>
           )}
         </div>
