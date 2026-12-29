@@ -420,7 +420,7 @@ export async function runEngineTask(prompt: string, configuredPath = ""): Promis
   if (!cleanPrompt) {
     throw new EngineError(makeError("EMPTY_TASK", "Enter a task before sending it.", "VALIDATION"));
   }
-  if (cleanPrompt.length > 256 * 1024 || cleanPrompt.includes("\\0")) {
+  if (cleanPrompt.length > 256 * 1024 || cleanPrompt.includes("\0")) {
     throw new EngineError(makeError("INVALID_TASK", "Task text is invalid or exceeds 256 KiB.", "VALIDATION"));
   }
   return invoke<EngineTaskResult>("engine_task_run", {
