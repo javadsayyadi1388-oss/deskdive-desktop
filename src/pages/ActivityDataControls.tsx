@@ -141,6 +141,7 @@ export function ActivityDataControls() {
       setRecordingActive(active);
       setError("");
     } catch (reason) {
+      setRecordingActive(null);
       if (!quiet) setError(redact(reason instanceof Error ? reason.message : String(reason)).slice(0, 600));
     }
   };
