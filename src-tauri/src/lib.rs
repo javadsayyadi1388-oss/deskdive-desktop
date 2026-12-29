@@ -152,6 +152,65 @@ mod gui {
         .map_err(|err| format!("engine_connect task failed: {err}"))
     }
 
+
+    #[derive(Debug, Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct EngineTaskStateEvent {
+        state: &'static str,
+        outcome: Option<CommandOutcome>,
+        duration_ms: Option<u64>,
+    }
+
+    fn emit_task_state(app: &AppHandle, state: &'static str, outcome: Option<CommandOutcome>, duration_ms: Option<u64>) {
+        let _ = app.emit("engine-task-state", EngineTaskStateEvent { state, outcome, duration_ms });
+    }
+
+    #[tauri::command]
+    pub fn bar_resize(app: AppHandle, mode: String) -> Result<(), String> {
+        bar::resize_bar(&app, &mode)
+    }
+
+    #[tauri::command]
+    pub async fn engine_task_run(
+        app: AppHandle,
+        prompt: String,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<TaskRunResult, String> {
+        remember_configured(&state, &configured_path);
+        emit_task_state(&app, "submitting", None, None);
+        let result = ipc_v2::run_prompt(prompt, configured_path).await;
+        match &result {
+            Ok(task) => {
+                let state = match task.outcome {
+                    CommandOutcome::Completed => "completed",
+                    CommandOutcome::Planned => "planned",
+                    CommandOutcome::AppliedUnverified => "unverified",
+                    CommandOutcome::Cancelled => "cancelled",
+                    CommandOutcome::Failed => "failed",
+                    CommandOutcome::Stopped => "stopped",
+                };
+                emit_task_state(&app, state, Some(task.outcome), Some(task.duration_ms));
+            }
+            Err(_) => emit_task_state(&app, "error", None, None),
+        }
+        result
+    }
+
+    #[tauri::command]
+    pub async fn engine_task_status() -> Result<TaskStatus, String> {
+        ipc_v2::status().await
+    }
+
+    #[tauri::command]
+    pub async fn engine_task_stop(app: AppHandle) -> Result<(), String> {
+        let result = ipc_v2::stop().await;
+        if result.is_ok() {
+            emit_task_state(&app, "stop_requested", None, None);
+        }
+        result
+    }
+
     #[tauri::command]
     pub fn start_events(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
         let configured = configured_path_for_events(&app, &state);
@@ -196,6 +255,10 @@ mod gui {
             .invoke_handler(tauri::generate_handler![
                 engine_run,
                 engine_connect,
+                bar_resize,
+                engine_task_run,
+                engine_task_status,
+                engine_task_stop,
                 start_events,
                 stop_events,
                 prefs_get,
