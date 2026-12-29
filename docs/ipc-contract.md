@@ -128,10 +128,12 @@ Each call reads a **one-shot cursor batch** from the optional, bounded event rin
 
 Therefore:
 - Do not treat child lifetime as the event subscription lifetime.
-- Prefer the Engine IPC read request; otherwise spawn bounded one-shot cursor requests and advance only after parsing valid returned events.
+- The current Desktop implementation runs bounded one-shot CLI batches using fixed `events --jsonl --after <decimal-cursor>` arguments. It begins at cursor 0 to discover the Engine `instance_id`, then resumes from the last committed cursor; it keeps the cursor in the in-process EventManager across stop/start and resets it when the daemon instance changes.
 - Cursor sequence values are decimal strings; preserve them as strings or parse safely to u64.
-- Advance to the last returned sequence, including `gap` records.
-- Report `gap` (ring-buffer overrun), disabled events, empty batch, timeout and disconnected Engine as different states.
+- Advance only after parsing a valid returned event, including `gap` records. Drop duplicate sequences and preserve returned order.
+- Poll interval is 850 ms; each CLI batch has an 8-second timeout, 1 MiB stdout cap, 256 KiB line cap and 4096-event processing cap. Stop does not block the UI; an in-flight batch finishes within its timeout and is discarded.
+- Engine v0.5.2 returns an empty list when event collection is disabled. The current Desktop reader cannot distinguish disabled from a quiet empty ring because the pinned wire reply has no explicit enabled flag; UI must therefore say "no events received" rather than claim the event system is enabled. A follow-up Engine status/config capability is required for a definitive disabled state.
+- Report `gap` (ring-buffer overrun), empty batch, timeout, malformed event and disconnected Engine distinctly where the wire provides enough information.
 - Do not imply screenshots, prompts, typed strings, clipboard content, key identities, window titles or OCR prose are in the event facts; the schema expressly excludes them.
 - Redact before frontend state and diagnostics even though the upstream event facts are designed to exclude sensitive data.
 
