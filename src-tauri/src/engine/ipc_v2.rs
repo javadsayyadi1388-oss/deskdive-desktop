@@ -122,7 +122,7 @@ enum EngineResponse {
     Memory { profile: serde_json::Value, revision: serde_json::Value, entries: Vec<String> },
     Recording(serde_json::Value),
     Error { code: String, message: String },
-    External,
+    External(serde_json::Value),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
