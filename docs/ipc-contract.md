@@ -64,6 +64,18 @@ The Rust bridge uses the same closed `ALLOWED_HOSTS` set and 30-second fixed tim
 
 This branch addition remains **unverified** until the head commit passes CI and a Windows manual test confirms registration is removed in the selected host app. This subsection describes PR work, not the current `main` branch baseline.
 
+The branch also adds `engine_memory_manage` for the Engine's authenticated Memory IPC v2 operations:
+
+| Action | Exact Engine IPC request | Safety / semantics |
+|---|---|---|
+| `list` | `MemoryRead { profile? }` | Reads the Engine-selected profile snapshot. |
+| `add` | `MemoryAppend { profile?, entry }` | Entry is capped at 1,500 characters and must not be blank or contain NUL; Engine validation remains authoritative. |
+| `forget` | `MemoryForget { profile, revision, index }` | Requires the prior profile+revision snapshot, so the Engine rejects stale edits rather than deleting against changed data. |
+| `reload` | `MemoryReload` | Asks the Engine to reload its active profile after external editing. |
+
+Memory text travels only inside the authenticated current-user IPC v2 pipe. It is not sent through process arguments, environment variables, Desktop command history, or logs. The Memory UI keeps the current snapshot in view state only. The pinned Engine exposes append/forget/reload, not a generic full-document replacement API; full document editing therefore remains in the Engine-configured external editor. Branch CI and Windows manual IPC tests are still required before this bridge is considered verified.
+
+
 
 ## 3. Engine v0.5.2 local IPC v2 target contract
 
