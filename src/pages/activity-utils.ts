@@ -44,3 +44,32 @@ export function paginateItems<T>(
   const start = safePage * safeSize;
   return items.slice(start, start + safeSize);
 }
+
+
+export type RecordingActivityState = boolean | null;
+
+/** Unwrap the v0.5.2 externally-tagged Recording response and report active states. */
+export function recordingStatusRecord(value: unknown): Record<string, unknown> {
+  const root = value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  for (const key of ["recording", "status"]) {
+    const nested = root[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      return nested as Record<string, unknown>;
+    }
+  }
+  return root;
+}
+
+/** Null means the Engine did not report a state we can safely interpret. */
+export function reportedRecordingActive(value: unknown): RecordingActivityState {
+  const status = recordingStatusRecord(value);
+  if (typeof status.active === "boolean") return status.active;
+  if (typeof status.recording === "boolean") return status.recording;
+
+  const state = typeof status.state === "string" ? status.state.toLocaleLowerCase() : "";
+  if (["recording", "protected_paused", "stopping"].includes(state)) return true;
+  if (state === "idle") return false;
+  return null;
+}
