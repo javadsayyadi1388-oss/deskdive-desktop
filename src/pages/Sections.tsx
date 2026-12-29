@@ -55,26 +55,6 @@ export function Home() {
   const [resultText, setResultText] = useState("");
   const busyRef = useRef(false);
 
-  useEffect(() => {
-    if (!connected || !busy) return;
-    let active = true;
-    const poll = async () => {
-      try {
-        const status = await readEngineTaskStatus();
-        if (active) setSessionStatus(status);
-      } catch {
-        // The task response remains authoritative; a transient status read does
-        // not replace it with a fabricated state.
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => { void poll(); }, 1400);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [connected, busy]);
-
   const openNotch = () => {
     void openDynamicNotch().catch((error) =>
       pushToast("error", t("Could not open Dynamic Notch", "بازکردن نوار ناموفق بود"),
@@ -116,7 +96,7 @@ export function Home() {
       setPrompt("");
       void readEngineTaskStatus().then(setSessionStatus).catch(() => undefined);
     } catch (error) {
-      setOutcome("failed");
+      setOutcome(null);
       const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 1800);
       setResultText(message);
       pushToast("error", t("Task request failed", "درخواست کار ناموفق بود"), message);
