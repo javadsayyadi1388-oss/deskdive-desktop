@@ -527,6 +527,23 @@ describe("extractFacts", () => {
     expect(byId.models.detail).toBe("3 role(s) reported");
   });
 
+  it("redacts secret-bearing model role fields before exposing facts", () => {
+    const facts = extractFacts({
+      roles: [{
+        role: "brain",
+        provider: "local",
+        model: "private-model",
+        endpoint: "https://user:password123@example.test/api",
+        api_key: "supersecretvalue123",
+        status: "ok",
+      }],
+    });
+    expect(facts.roles[0].model).toBe("private-model");
+    expect(facts.roles[0].endpoint).toBe("https://[redacted]@example.test/api");
+    expect(JSON.stringify(facts)).not.toContain("password123");
+    expect(JSON.stringify(facts)).not.toContain("supersecretvalue123");
+  });
+
   it("supports roles reported as an object map", () => {
     const facts = extractFacts({
       roles: {
