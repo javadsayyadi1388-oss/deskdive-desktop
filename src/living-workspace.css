@@ -1170,3 +1170,149 @@ html.deskdive-notch-window body {
 }
 .activity-data-unavailable strong { color: var(--text); }
 .activity-data-unavailable p { max-width: 440px; margin: 0; font-size: 11px; line-height: 1.6; }
+
+
+/* Engine-backed profile Memory */
+.memory-manager {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+  color: var(--text);
+}
+.memory-manager-header,
+.memory-manager-meta,
+.memory-manager-list-header,
+.memory-manager-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.memory-manager-header > div { display: grid; gap: 4px; }
+.memory-manager-header strong,
+.memory-manager-list-header strong { color: var(--text); font-size: 14px; }
+.memory-manager-header p { margin: 0; color: var(--muted); font-size: 11px; }
+.memory-manager-meta {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.memory-manager-meta > div {
+  display: grid;
+  min-width: 105px;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.memory-manager-meta small {
+  color: var(--muted);
+  font: 9px var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .08em;
+}
+.memory-manager-meta strong,
+.memory-manager-meta code { color: var(--text); font-size: 12px; }
+.memory-manager-form {
+  display: grid;
+  gap: 9px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.memory-manager-form label { color: var(--text); font-size: 12px; font-weight: 600; }
+.memory-manager-form textarea {
+  width: 100%;
+  min-height: 82px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: 0;
+  resize: vertical;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.memory-manager-form textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.memory-manager-form-footer small,
+.memory-manager-note,
+.memory-manager-empty {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.memory-manager-list-header { margin-top: 3px; }
+.memory-manager-list-header > span {
+  min-width: 27px;
+  padding: 3px 8px;
+  border-radius: 100px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+}
+.memory-manager-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.memory-manager-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.memory-manager-index {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--accent);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+}
+.memory-manager-entry {
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory-manager-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+.memory-manager-unavailable {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 25px;
+  border: 1px dashed var(--line);
+  border-radius: 15px;
+  color: var(--muted);
+  text-align: center;
+}
+.memory-manager-unavailable strong { color: var(--text); }
+.memory-manager-unavailable p { max-width: 440px; margin: 0; font-size: 11px; line-height: 1.6; }
+@media (max-width: 620px) {
+  .memory-manager-meta > div { flex: 1; min-width: 0; }
+  .memory-manager-form-footer { align-items: flex-start; }
+  .memory-manager-row { grid-template-columns: 27px minmax(0, 1fr) auto; gap: 7px; }
+}
