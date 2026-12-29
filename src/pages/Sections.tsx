@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import FloatingBar from "../bar/FloatingBar";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
 import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, redact, redactValue, type ConnectHost } from "../engine/adapter";
@@ -83,15 +82,14 @@ export function Home() {
         <div className="home-command">
           <div className="home-command-heading">
             <div>
-              <span className="home-command-eyebrow">{t("START WITH AN IDEA", "از یک ایده شروع کن")}</span>
-              <h2>{t("What are we creating today?", "امروز چی می‌سازیم؟")}</h2>
+              <span className="home-command-eyebrow">{t("DESKDIVE COMMAND CENTER", "مرکز فرمان DeskDive")}</span>
+              <h2>{t("Your desktop, ready for a command.", "دسکتاپت آمادهٔ دریافت فرمان است.")}</h2>
             </div>
-            <span className="home-command-shortcut mono" dir="ltr">⌘ ↵</span>
+            <span className="home-command-shortcut mono" dir="ltr">Ctrl + Alt + G</span>
           </div>
-          <div className="home-bar"><FloatingBar embedded /></div>
           <p className="home-command-hint">
-            {t("Describe an idea or open the floating bar. Task execution is not available in this IPC build yet.",
-              "ایده‌ات را بنویس یا نوار شناور را باز کن. اجرای Task هنوز در این نسخهٔ IPC فعال نیست.")}
+            {t("Open the independent Dynamic Notch from anywhere on your desktop. Your request is sent to the local Engine, which keeps control of approvals and safety.",
+              "نوار هوشمند مستقل را از هر جای دسکتاپ باز کن. درخواست به موتور محلی فرستاده می‌شود و تأییدها و ایمنی همچنان در اختیار خود موتور می‌ماند.")}
           </p>
         </div>
       </section>
