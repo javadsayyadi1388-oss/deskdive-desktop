@@ -74,6 +74,17 @@ The CaptureRequest is bounded to a maximum requested raster of 1600×900. The mo
 
 This is deliberately a **single explicit snapshot**, initiated by the user's Capture button. It does not start continuous screen capture or background recording. The image is kept in the current Live view state and is not written to Desktop history or preferences. The UI currently offers monitor selection based on metadata returned by the first capture; full monitor selection before the first capture, streaming, cross-platform transports and manual Windows verification remain future work. Do not mark the Live observation issue complete until the head commit passes CI and the capture/permission behavior is manually tested on Windows.
 
+The feature branch also adds `engine_voice_manage`, a closed microphone-diagnostics wrapper around the pinned Engine CLI:
+
+| Action | Exact argv shape | Result |
+|---|---|---|
+| `list` | `--json doctor --list-microphones` | Engine-returned microphone IDs and display names. |
+| `test` (default device) | `--json doctor --test-microphone` | Engine-run local three-second microphone test report. |
+| `test` (selected device) | `--json doctor --test-microphone=<validated-id>` | Same report for one enumerated microphone ID. |
+
+The operation and device ID are validated; the ID is passed as one separated process argument and cannot create extra argv entries. The diagnostic uses the Engine's own audio implementation, and upstream documents that it does not save or upload captured audio. The Desktop Voice panel therefore verifies device enumeration and local input only. Persistent voice conversation / speech-to-text / spoken model responses are not wired into the Desktop session yet and are not represented as implemented.
+
+
 
 The branch also adds `engine_memory_manage` for the Engine's authenticated Memory IPC v2 operations:
 
