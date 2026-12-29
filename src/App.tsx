@@ -16,15 +16,21 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const editing = Boolean(target?.isContentEditable || target?.closest("input, textarea, select, [role='textbox']"));
       const mod = event.ctrlKey || event.metaKey;
-      if (mod && event.key.toLowerCase() === "k") { event.preventDefault(); setCommandPaletteOpen(true); }
-      if (mod && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
-      if (mod && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
+      // Do not steal browser/editor shortcuts while the user is typing.
+      if (route !== "bar" && !editing && mod && !event.repeat && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+      if (!editing && mod && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
+      if (!editing && mod && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
       if (event.key === "Escape") setInspectorOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, refreshEngine]);
+  }, [navigate, refreshEngine, route]);
 
   // The Dynamic Notch is a separate Tauri webview window at #/bar.
   if (route === "bar") {
