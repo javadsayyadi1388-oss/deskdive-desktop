@@ -52,6 +52,19 @@ No generic command kind, free-form host, shell, or frontend-supplied argv is all
 
 `EngineRunResult` returns `kind`, `ok`, `code`, `stdout`, `stderr`, `durationMs`, `timedOut`. Ordinary Engine failures resolve to a structured failure result; bridge-level errors may reject. The Rust runner caps stdout and stderr independently at 1 MiB and reports truncation.
 
+### PR #25 feature-branch delta (not yet merged)
+
+The feature branch `work/engine-audit-spatial-workbench` adds a typed Tauri command:
+
+| Command | Args | Purpose |
+|---|---|---|
+| `engine_disconnect` | `{ host, configuredPath }` | Invoke the pinned Engine's exact `disconnect <host>` operation for one of the six allowlisted hosts. |
+
+The Rust bridge uses the same closed `ALLOWED_HOSTS` set and 30-second fixed timeout as connect. The only process arguments are the constant subcommand `disconnect` and the validated host; there is no frontend-provided argv or generic shell facility. Frontend state records the operation as `disconnect:<host>`, and the UI requires explicit confirmation before removing the host registration.
+
+This branch addition remains **unverified** until the head commit passes CI and a Windows manual test confirms registration is removed in the selected host app. This subsection describes PR work, not the current `main` branch baseline.
+
+
 ## 3. Engine v0.5.2 local IPC v2 target contract
 
 This is the Engine-side protocol that new Desktop bridges must implement. Its canonical schema is upstream tagged source, not a locally invented variant.
