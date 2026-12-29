@@ -529,6 +529,12 @@ export async function stopEngineTask(): Promise<void> {
   await invoke<void>("engine_task_stop", {});
 }
 
+/** Open the separate topmost Dynamic Notch; never change the main window route. */
+export async function openDynamicNotch(): Promise<void> {
+  await invoke<void>("bar_show", {});
+}
+
+
 export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
   if (!CONNECT_HOSTS.includes(host)) {
     throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
