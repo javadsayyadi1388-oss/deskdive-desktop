@@ -8,6 +8,7 @@ import type {
   EngineProbe,
   EngineRunResult,
   EngineTaskResult,
+  EngineTaskStatus,
   HealthCheck,
   Json,
 } from "./types";
@@ -426,6 +427,11 @@ export async function runEngineTask(prompt: string, configuredPath = ""): Promis
     prompt: cleanPrompt,
     configuredPath: configuredPath.trim() || null,
   });
+}
+
+/** Read the authoritative Engine session state over IPC v2. */
+export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
+  return invoke<EngineTaskStatus>("engine_task_status", {});
 }
 
 /** Stop the Engine-owned active session operation. */
