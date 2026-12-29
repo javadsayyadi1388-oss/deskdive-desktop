@@ -52,9 +52,9 @@ enum EngineRequest<'a> {
     ResetSession,
     UpdateSettings,
     ReplayHistory,
-    MemoryRead,
-    MemoryAppend,
-    MemoryForget,
+    MemoryRead { profile: Option<Value> },
+    MemoryAppend { profile: Option<Value>, entry: String },
+    MemoryForget { profile: Option<Value>, revision: Option<Value>, index: usize },
     MemoryReload,
     RecordStart,
     RecordStop,
@@ -235,6 +235,33 @@ pub struct TaskStatus {
     pub state: EngineSessionState,
     pub pause_cause: Option<String>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryActionRequest {
+    pub action: String,
+    pub entry: Option<String>,
+    pub profile: Option<Value>,
+    pub revision: Option<Value>,
+    pub index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryActionResult {
+    pub action: String,
+    pub profile: Value,
+    pub revision: Value,
+    pub entries: Vec<String>,
+    pub duration_ms: u64,
+}
+
+fn memory_entry_is_valid(entry: &str) -> bool {
+    !entry.trim().is_empty()
+        && entry.chars().count() <= 1_500
+        && !entry.contains('\0')
+}
+
 
 #[cfg(windows)]
 mod windows_transport {
@@ -461,6 +488,55 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
 
 
 
+
+/// Access profile memory using the Engine's authenticated IPC v2 path.
+/// Entry text is never sent through process arguments or written to Desktop logs.
+pub async fn memory_manage(
+    request: MemoryActionRequest,
+    configured_path: Option<String>,
+) -> Result<MemoryActionResult, String> {
+    let action = request.action.as_str();
+    let engine_request = match action {
+        "list" => EngineRequest::MemoryRead { profile: request.profile },
+        "add" => {
+            let entry = request.entry.ok_or("A memory entry is required.")?;
+            if !memory_entry_is_valid(&entry) {
+                return Err("Memory entries must contain 1–1500 characters and no NUL bytes.".into());
+            }
+            EngineRequest::MemoryAppend { profile: request.profile, entry }
+        }
+        "forget" => {
+            let profile = request.profile.ok_or("Reload Memory before removing an entry.")?;
+            let revision = request.revision.ok_or("Reload Memory before removing an entry.")?;
+            let index = request.index.ok_or("A memory entry index is required.")?;
+            EngineRequest::MemoryForget { profile: Some(profile), revision: Some(revision), index }
+        }
+        "reload" => EngineRequest::MemoryReload,
+        _ => return Err("Unsupported Engine Memory action.".into()),
+    };
+
+    let executable = resolve_engine(configured_path.as_deref())?;
+    let started = Instant::now();
+    ensure_daemon(&executable).await?;
+    let bytes = exchange(engine_request, STATUS_TIMEOUT).await?;
+    let response: EngineResponse = rmp_serde::from_slice(&bytes)
+        .map_err(|error| format!("Invalid DeskDive Memory response: {error}"))?;
+    match response {
+        EngineResponse::Memory { profile, revision, entries } => Ok(MemoryActionResult {
+            action: action.to_string(),
+            profile,
+            revision,
+            entries,
+            duration_ms: started.elapsed().as_millis() as u64,
+        }),
+        EngineResponse::Error { code, message } => {
+            Err(format!("DeskDive Memory operation failed ({code}): {message}"))
+        }
+        EngineResponse::Accepted => Err("DeskDive accepted the Memory action but did not return the required snapshot.".into()),
+        _ => Err("DeskDive returned an unexpected IPC response for Memory.".into()),
+    }
+}
+
 /// Read the daemon-owned session state. This is a status snapshot, not an
 /// estimated progress signal.
 pub async fn status() -> Result<TaskStatus, String> {
@@ -610,9 +686,9 @@ mod tests {
         ResetSession,
         UpdateSettings,
         ReplayHistory,
-        MemoryRead,
-        MemoryAppend,
-        MemoryForget,
+        MemoryRead { profile: Option<Value> },
+        MemoryAppend { profile: Option<Value>, entry: String },
+        MemoryForget { profile: Option<Value>, revision: Option<Value>, index: usize },
         MemoryReload,
         RecordStart,
         RecordStop,
@@ -704,6 +780,30 @@ mod tests {
         for (actual, expected) in requests {
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn memory_entry_validation_matches_engine_size_and_empty_constraints() {
+        assert!(memory_entry_is_valid("remember this"));
+        assert!(!memory_entry_is_valid(""));
+        assert!(!memory_entry_is_valid("  "));
+        assert!(!memory_entry_is_valid(&"x".repeat(1_501)));
+        assert!(!memory_entry_is_valid("bad\\0entry"));
+    }
+
+    #[test]
+    fn memory_request_payloads_match_pinned_variant_shape() {
+        let actual = rmp_serde::to_vec_named(&WireRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: EngineRequest::MemoryAppend { profile: None, entry: "safe note".into() },
+            jpeg_bin_v1: None,
+        }).unwrap();
+        let expected = rmp_serde::to_vec_named(&ExpectedWire {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: ExpectedRequest::MemoryAppend { profile: None, entry: "safe note".into() },
+            jpeg_bin_v1: None,
+        }).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]
