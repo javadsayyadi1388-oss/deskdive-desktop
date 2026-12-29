@@ -63,6 +63,11 @@ enum EngineRequest<'a> {
 }
 
 #[derive(Deserialize)]
+struct CurrentReply {
+    status: CurrentStatus,
+}
+
+#[derive(Deserialize)]
 struct CurrentStatus {
     instance: Option<InstanceMetadata>,
     session: SessionStatusProjection,
@@ -296,12 +301,11 @@ async fn exchange(_request: EngineRequest<'_>) -> Result<Vec<u8>, String> {
 
 async fn read_status() -> Result<CurrentStatus, String> {
     let bytes = exchange(EngineRequest::StatusCurrent).await?;
-    let status = match rmp_serde::from_slice::<EngineResponse>(&bytes)
-        .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))? {
-        EngineResponse::Status(status) => status,
-        EngineResponse::Error { code, message } => return Err(format!("DeskDive status failed ({code}): {message}")),
-        _ => return Err("DeskDive returned an unexpected response to StatusCurrent.".into()),
-    };
+    // StatusCurrent is the special CurrentReply struct shape, not the
+    // ordinary IpcResponse::Status enum variant.
+    let reply: CurrentReply = rmp_serde::from_slice(&bytes)
+        .map_err(|error| format!("Invalid DeskDive StatusCurrent response: {error}"))?;
+    let status = reply.status;
     let instance = status.instance.as_ref().ok_or_else(|| "DeskDive daemon did not report its instance metadata".to_string())?;
     if instance.protocol_version != IPC_PROTOCOL_VERSION {
         return Err(format!("DeskDive IPC protocol mismatch: expected v{IPC_PROTOCOL_VERSION}, received v{}", instance.protocol_version));
