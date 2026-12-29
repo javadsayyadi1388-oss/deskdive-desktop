@@ -11,6 +11,8 @@ import type {
   EngineTaskStatus,
   EngineSessionControlAction,
   EngineSessionControlResult,
+  EngineDaemonControlAction,
+  EngineDaemonControlResult,
   HealthCheck,
   Json,
 } from "./types";
@@ -434,6 +436,17 @@ export async function runEngineTask(prompt: string, configuredPath = ""): Promis
 /** Read the authoritative Engine session state over IPC v2. */
 export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
   return invoke<EngineTaskStatus>("engine_task_status", {});
+}
+
+/** Run a closed, typed Engine daemon action. No free-form argv is accepted. */
+export async function controlEngineDaemon(
+  action: EngineDaemonControlAction,
+  configuredPath = "",
+): Promise<EngineDaemonControlResult> {
+  return invoke<EngineDaemonControlResult>("engine_daemon_control", {
+    action,
+    configuredPath: configuredPath.trim() || null,
+  });
 }
 
 /** Request an allowlisted Session action; Engine approvals remain authoritative. */
