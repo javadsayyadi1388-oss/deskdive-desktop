@@ -202,6 +202,22 @@ mod gui {
         ipc_v2::status().await
     }
 
+
+    #[tauri::command]
+    pub async fn engine_session_control(action: String) -> Result<SessionControlResult, String> {
+        ipc_v2::control_session(&action).await
+    }
+
+    #[tauri::command]
+    pub async fn engine_daemon_control(
+        action: String,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<DaemonControlResult, String> {
+        remember_configured(&state, &configured_path);
+        ipc_v2::daemon_control(&action, configured_path).await
+    }
+
     #[tauri::command]
     pub async fn engine_task_stop(app: AppHandle) -> Result<(), String> {
         let result = ipc_v2::stop().await;
@@ -258,6 +274,8 @@ mod gui {
                 bar_resize,
                 engine_task_run,
                 engine_task_status,
+                engine_session_control,
+                engine_daemon_control,
                 engine_task_stop,
                 start_events,
                 stop_events,
