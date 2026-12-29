@@ -40,7 +40,7 @@ mod gui {
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
     use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, EngineObservationResult, MemoryActionRequest, MemoryActionResult, SessionControlResult, TaskRunResult, TaskStatus};
-    use crate::engine::management::{self, ActivityQuery, CredentialRequest, ManagementResult, ProviderRequest, RecordingRequest};
+    use crate::engine::management::{self, ActivityQuery, CredentialRequest, ManagementResult, ProviderRequest, RecordingRequest, VoiceRequest};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
     use crate::{bar, prefs, tray};
@@ -317,6 +317,19 @@ mod gui {
     }
 
     #[tauri::command]
+    pub async fn engine_voice_manage(
+        request: VoiceRequest,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<ManagementResult, String> {
+        remember_configured(&state, &configured_path);
+        let path = configured_path.clone();
+        tauri::async_runtime::spawn_blocking(move || management::voice_manage(path.as_deref(), request))
+            .await.map_err(|error| format!("Voice diagnostic worker failed: {error}"))?
+    }
+
+
+    #[tauri::command]
     pub async fn engine_session_control(action: String) -> Result<SessionControlResult, String> {
         ipc_v2::control_session(&action).await
     }
@@ -395,6 +408,7 @@ mod gui {
                 engine_observe,
                 engine_activity_query,
                 engine_recording_control,
+                engine_voice_manage,
                 engine_session_control,
                 engine_daemon_control,
                 engine_task_stop,
