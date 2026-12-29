@@ -112,7 +112,7 @@ fn validate_provider_fields(fields: &ProviderFields) -> Result<(), String> {
 
 fn redact_url_userinfo(value: &str) -> String {
     let Some((scheme, rest)) = value.split_once("://") else { return value.to_string(); };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority_end = rest.find(|ch| matches!(ch, '/' | '?' | '#')).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let Some(at) = authority.rfind('@') else { return value.to_string(); };
     format!("{scheme}://[REDACTED]@{}{}", &authority[at + 1..], &rest[authority_end..])
@@ -150,7 +150,7 @@ fn parse_result(action: &str, result: super::types::EngineRunResult) -> Result<M
 }
 
 fn valid_credential_secret(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 16 * 1024 && !value.contains(['\r', '\n', '\0'])
+    !value.trim().is_empty() && value.len() <= 16 * 1024 && !value.chars().any(|ch| matches!(ch, '\r' | '\n' | '\0'))
 }
 fn execute_provider_args(executable: &Path, action: &str, args: &[String]) -> Result<ManagementResult, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
