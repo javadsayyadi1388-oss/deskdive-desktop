@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
-import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, runEngineTask, stopEngineTask, openDynamicNotch, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, runEngineTask, stopEngineTask, openDynamicNotch, observeEngineDesktop, redact, redactValue, type ConnectHost } from "../engine/adapter";
 import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
 import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
@@ -9,7 +9,7 @@ import { COMMAND_LINES, useApp, type RunRecord } from "../state/AppState";
 import { ProviderManagement, CredentialManagement } from "./ProviderManagement";
 import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
-import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction } from "../engine/types";
+import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction, EngineObservationResult } from "../engine/types";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
   const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
@@ -372,43 +372,133 @@ function PointerStudio() {
 }
 
 export function Live() {
-  const { t, connected, facts, doctorAt, runKind } = useApp();
+  const { t, connected, facts, doctorAt, runKind, prefs, pushToast } = useApp();
   const [tab, setTab] = useTab("live", "desktop");
   const meta = head("live");
   const [busy, setBusy] = useState(false);
+  const [observation, setObservation] = useState<EngineObservationResult | null>(null);
+  const [selectedMonitor, setSelectedMonitor] = useState("all");
+  const [captureError, setCaptureError] = useState("");
+
+  const capture = async () => {
+    if (busy || !connected) return;
+    setBusy(true);
+    setCaptureError("");
+    try {
+      const result = await observeEngineDesktop(selectedMonitor === "all" ? null : selectedMonitor, prefs.enginePath);
+      setObservation(result);
+      if (selectedMonitor !== "all" && !result.monitors.some((monitor) => monitor.id === selectedMonitor)) {
+        setSelectedMonitor("all");
+      }
+    } catch (error) {
+      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 900);
+      setCaptureError(message);
+      pushToast("error", t("Desktop capture failed", "گرفتن تصویر دسکتاپ ناموفق بود"), message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <section className="page">
+    <section className="page live-workspace">
       <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
       <Tabs active={tab} onChange={setTab} tabs={[
         { id: "desktop", en: "Live desktop", fa: "دسکتاپ زنده" },
         { id: "pointer", en: "Pointer studio", fa: "استودیوی اشاره‌گر" },
       ]} />
       {tab === "pointer" ? <PointerStudio /> : !connected ? <EngineEmpty /> : (
-        <div>
-          <div className="live-frame live-frame-empty">
-            <p className="hand live-frame-title">{t("No live frame is streamed to this window", "هیچ قاب زنده‌ای به این پنجره پخش نمی‌شود")}</p>
-            <p className="hint">{t("Capture health below comes from the engine's doctor report. The engine's own HUD annotates your real desktop.",
-              "سلامت ضبط در زیر از گزارش doctor موتور می‌آید. HUD خود موتور روی دسکتاپ واقعی شما حاشیه می‌نویسد.")}</p>
+        <div className="live-observation-stack">
+          <div className="live-observation-toolbar">
+            <div>
+              <span className="workspace-eyebrow">{t("ENGINE OBSERVATION", "مشاهدهٔ موتور")}</span>
+              <strong>{t("Desktop snapshot", "تصویر لحظه‌ای دسکتاپ")}</strong>
+              <small>{t("Capture is explicit and one-shot. No background screen recording is started.",
+                "گرفتن تصویر با درخواست صریح و تک‌مرحله‌ای انجام می‌شود؛ ضبط پنهان یا پس‌زمینه‌ای شروع نمی‌شود.")}</small>
+            </div>
+            <div className="live-observation-actions">
+              <label>
+                <span>{t("Display", "نمایشگر")}</span>
+                <select value={selectedMonitor} onChange={(event) => setSelectedMonitor(event.target.value)} disabled={busy}>
+                  <option value="all">{t("Entire desktop", "تمام دسکتاپ")}</option>
+                  {observation?.monitors.map((monitor) => (
+                    <option key={monitor.id} value={monitor.id}>
+                      {monitor.primary ? t("Primary · ", "اصلی · ") : ""}{monitor.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="btn btn-primary" disabled={busy}
+                onClick={() => void capture()}>
+                <Icon name="monitor" size={15}/>
+                {busy ? t("Capturing…", "در حال دریافت تصویر…") : t("Capture desktop", "گرفتن تصویر دسکتاپ")}
+              </button>
+            </div>
           </div>
-          <div className="list">
-            {([
-              ["monitor", t("Screen capture", "ضبط صفحه"), facts.capture],
-              ["pointer", t("Input injection", "تزریق ورودی"), facts.inputInjection],
-              ["keyboard", t("Input monitoring", "پایش ورودی"), facts.inputMonitor],
-              ["eye", t("HUD overlay", "پوشش HUD"), facts.hud],
-              ["power", t("Daemon", "دیمن"), facts.daemon],
-              ["link", "IPC", facts.ipc],
-            ] as const).map(([icon, label, fact]) => (
-              <Row key={label} icon={icon} title={label} detail={<span dir="auto">{fact.detail}</span>}
-                end={<Badge tone={checkTone(fact.state)}>{checkLabel(fact.state, t("en", "fa") === "fa" ? "fa" : "en")}</Badge>} />
-            ))}
-          </div>
-          <div className="btn-row">
-            <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor"); setBusy(false); }}>
-              <Icon name="refresh" size={15} />{busy ? t("Refreshing…", "در حال تازه‌سازی…") : t("Refresh report", "تازه‌سازی گزارش")}
-            </button>
-            {doctorAt && <span className="hint">{t("Last report", "آخرین گزارش")}: {formatDateTime(doctorAt)}</span>}
-          </div>
+
+          {captureError && <p className="note note-error" dir="auto">{captureError}</p>}
+
+          {observation ? (
+            <>
+              <figure className="live-observation-frame">
+                <img src={observation.imageDataUrl}
+                  alt={t("Screen image captured by DeskDive Engine", "تصویر صفحه که موتور DeskDive ثبت کرده است")}
+                  draggable={false}/>
+                <figcaption>
+                  <span>{t("Observation", "مشاهده")} #{observation.observationId}</span>
+                  <span dir="ltr">{observation.bounds.width} × {observation.bounds.height}</span>
+                  <span>{new Date(observation.capturedAtMs).toLocaleTimeString()}</span>
+                </figcaption>
+              </figure>
+              <div className="live-observation-meta">
+                <div><small>{t("DISPLAYS", "نمایشگرها")}</small><strong>{observation.monitors.length}</strong></div>
+                <div><small>{t("CAPTURE TIME", "زمان دریافت")}</small><strong>{formatDuration(observation.durationMs)}</strong></div>
+                <div><small>{t("POINTER", "اشاره‌گر")}</small><strong>{observation.pointer
+                  ? `${Math.round(observation.pointer.point.x * 100)}%, ${Math.round(observation.pointer.point.y * 100)}%`
+                  : t("Outside frame", "خارج از قاب")}</strong></div>
+                <div><small>{t("ACTIVE APP", "برنامهٔ فعال")}</small><strong>{observation.activeWindow?.app || "—"}</strong></div>
+              </div>
+            </>
+          ) : (
+            <div className="live-observation-empty">
+              <Icon name="monitor" size={28}/>
+              <strong>{t("No snapshot captured yet", "هنوز تصویری دریافت نشده است")}</strong>
+              <p>{t("Choose a display and capture a single frame from the Engine. The image stays in this view and is not added to Desktop history.",
+                "نمایشگری را انتخاب و یک قاب را از موتور دریافت کنید. تصویر فقط در همین نما نگه داشته می‌شود و به تاریخچهٔ Desktop افزوده نمی‌شود.")}</p>
+              <button className="btn btn-primary" disabled={busy} onClick={() => void capture()}>
+                <Icon name="eye" size={15}/>{t("Capture first frame", "دریافت اولین تصویر")}
+              </button>
+            </div>
+          )}
+
+          <section className="live-health-panel">
+            <div className="live-health-heading">
+              <div>
+                <span className="workspace-eyebrow">{t("ENGINE HEALTH", "سلامت موتور")}</span>
+                <strong>{t("Capture and control capabilities", "قابلیت‌های ضبط و کنترل")}</strong>
+              </div>
+              <button className="btn btn-small" disabled={busy} onClick={async () => {
+                setBusy(true);
+                try { await runKind("doctor"); }
+                finally { setBusy(false); }
+              }}>
+                <Icon name="refresh" size={14}/>{t("Refresh report", "تازه‌سازی گزارش")}
+              </button>
+            </div>
+            <div className="list">
+              {([
+                ["monitor", t("Screen capture", "ضبط صفحه"), facts.capture],
+                ["pointer", t("Input injection", "تزریق ورودی"), facts.inputInjection],
+                ["keyboard", t("Input monitoring", "پایش ورودی"), facts.inputMonitor],
+                ["eye", t("HUD overlay", "پوشش HUD"), facts.hud],
+                ["power", t("Daemon", "دیمن"), facts.daemon],
+                ["link", "IPC", facts.ipc],
+              ] as const).map(([icon, label, fact]) => (
+                <Row key={label} icon={icon} title={label} detail={<span dir="auto">{fact.detail}</span>}
+                  end={<Badge tone={checkTone(fact.state)}>{checkLabel(fact.state, t("en", "fa") === "fa" ? "fa" : "en")}</Badge>} />
+              ))}
+            </div>
+            {doctorAt && <span className="hint">{t("Last health report", "آخرین گزارش سلامت")}: {formatDateTime(doctorAt)}</span>}
+          </section>
         </div>
       )}
     </section>
