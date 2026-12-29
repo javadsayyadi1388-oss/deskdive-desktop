@@ -15,6 +15,8 @@ const IPC_PROTOCOL_VERSION: u32 = 2;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
+const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_OBSERVATION_JPEG_BYTES: usize = 16 * 1024 * 1024;
 const TASK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(15);
 const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -46,7 +48,7 @@ enum EngineRequest<'a> {
     StopBound,
     Prompt { text: String },
     PromptWithReport { text: &'a str, nonce: Uuid },
-    Observe,
+    Observe(EngineCaptureRequest),
     ObserveRoi,
     ObserveSince,
     Submit,
@@ -123,14 +125,118 @@ enum EngineResponse {
     SubmittedWithOptions(serde_json::Value),
     Planned { #[serde(default)] observation_id: Option<u64>, #[serde(default)] planned_steps: Option<usize> },
     Busy { owner: Value },
-    Observation(serde_json::Value),
-    ObservationUnchanged(serde_json::Value),
+    Observation {
+        observation_id: u64,
+        bounds: EngineRect,
+        image: Vec<u8>,
+        #[serde(default)]
+        monitors: Vec<EngineMonitorInfo>,
+        #[serde(default)]
+        active_window: Option<EngineWindowInfo>,
+        #[serde(default)]
+        pointer: Option<EnginePointerState>,
+    },
+    ObservationUnchanged {
+        observation_id: u64,
+        bounds: EngineRect,
+        #[serde(default)]
+        monitors: Vec<EngineMonitorInfo>,
+        #[serde(default)]
+        active_window: Option<EngineWindowInfo>,
+        #[serde(default)]
+        pointer: Option<EnginePointerState>,
+        digest: u128,
+    },
     Settings(serde_json::Value),
     Reset(serde_json::Value),
     Memory { profile: serde_json::Value, revision: serde_json::Value, entries: Vec<String> },
     Recording(serde_json::Value),
     Error { code: String, message: String },
     External(serde_json::Value),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+struct EngineCaptureRequest {
+    monitor_id: Option<String>,
+    max_size: Option<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineMonitorInfo {
+    pub id: String,
+    pub bounds: EngineRect,
+    pub scale_factor: f64,
+    pub primary: bool,
+    #[serde(default)]
+    pub work_area: Option<EngineRect>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineWindowInfo {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub editable: Option<bool>,
+    #[serde(default)]
+    pub bounds: Option<EngineRect>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineNormPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnginePointerState {
+    pub point: EngineNormPoint,
+    pub left: bool,
+    pub right: bool,
+    pub scroll: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineObservationResult {
+    pub observation_id: u64,
+    pub bounds: EngineRect,
+    pub image_data_url: String,
+    pub monitors: Vec<EngineMonitorInfo>,
+    pub active_window: Option<EngineWindowInfo>,
+    pub pointer: Option<EnginePointerState>,
+    pub captured_at_ms: u64,
+    pub duration_ms: u64,
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = *chunk.get(1).unwrap_or(&0);
+        let c = *chunk.get(2).unwrap_or(&0);
+        output.push(TABLE[(a >> 2) as usize] as char);
+        output.push(TABLE[(((a & 0x03) << 4) | (b >> 4)) as usize] as char);
+        output.push(if chunk.len() > 1 { TABLE[(((b & 0x0f) << 2) | (c >> 6)) as usize] as char } else { '=' });
+        output.push(if chunk.len() > 2 { TABLE[(c & 0x3f) as usize] as char } else { '=' });
+    }
+    output
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -507,6 +613,52 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
 
 
 
+/// Capture an explicit, one-shot desktop observation through DeskDive Engine IPC v2.
+pub async fn observe(
+    monitor_id: Option<String>,
+    configured_path: Option<String>,
+) -> Result<EngineObservationResult, String> {
+    if monitor_id.as_ref().is_some_and(|id| id.trim().is_empty() || id.len() > 256 || id.contains('\0')) {
+        return Err("Invalid monitor identifier.".into());
+    }
+    let executable = resolve_engine(configured_path.as_deref())?;
+    ensure_daemon(&executable).await?;
+    let started = Instant::now();
+    let request = EngineCaptureRequest {
+        monitor_id,
+        max_size: Some((1600, 900)),
+    };
+    let bytes = exchange(EngineRequest::Observe(request), OBSERVATION_TIMEOUT).await?;
+    let response: EngineResponse = rmp_serde::from_slice(&bytes)
+        .map_err(|error| format!("Invalid DeskDive observation response: {error}"))?;
+    match response {
+        EngineResponse::Observation { observation_id, bounds, image, monitors, active_window, pointer } => {
+            if image.len() < 4 || image.len() > MAX_OBSERVATION_JPEG_BYTES
+                || !image.starts_with(&[0xff, 0xd8]) || !image.ends_with(&[0xff, 0xd9]) {
+                return Err("DeskDive returned an invalid or oversized JPEG observation.".into());
+            }
+            let captured_at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .min(u128::from(u64::MAX)) as u64;
+            Ok(EngineObservationResult {
+                observation_id,
+                bounds,
+                image_data_url: format!("data:image/jpeg;base64,{}", encode_base64(&image)),
+                monitors,
+                active_window,
+                pointer,
+                captured_at_ms,
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        }
+        EngineResponse::Error { code, message } => Err(format!("DeskDive observation failed ({code}): {message}")),
+        EngineResponse::ObservationUnchanged { .. } => Err("DeskDive returned an unchanged observation without a requested baseline.".into()),
+        _ => Err("DeskDive returned an unexpected IPC response for Observe.".into()),
+    }
+}
+
 /// Access profile memory using the Engine's authenticated IPC v2 path.
 /// Entry text is never sent through process arguments or written to Desktop logs.
 pub async fn memory_manage(
@@ -814,6 +966,37 @@ mod tests {
         assert!(is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::ConnectionRefused)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::PermissionDenied)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::InvalidData)));
+    }
+
+    #[test]
+    fn jpeg_base64_encoding_matches_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn observation_request_uses_upstream_tuple_variant_shape() {
+        #[derive(Serialize)]
+        #[serde(rename_all = "snake_case")]
+        enum ExpectedRequest { ReadSessionEvents { after: String }, Status, StatusCurrent, Shell, StopBound,
+            Prompt { text: String }, PromptWithReport { text: String, nonce: Uuid },
+            Observe(EngineCaptureRequest) }
+        #[derive(Serialize)]
+        struct ExpectedWire { protocol_version: u32, request: ExpectedRequest, jpeg_bin_v1: Option<Uuid> }
+        let actual = rmp_serde::to_vec_named(&WireRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: EngineRequest::Observe(EngineCaptureRequest { monitor_id: Some("display-1".into()), max_size: Some((1600, 900)) }),
+            jpeg_bin_v1: None,
+        }).unwrap();
+        let expected = rmp_serde::to_vec_named(&ExpectedWire {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request: ExpectedRequest::Observe(EngineCaptureRequest { monitor_id: Some("display-1".into()), max_size: Some((1600, 900)) }),
+            jpeg_bin_v1: None,
+        }).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]
