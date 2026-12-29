@@ -43,6 +43,22 @@ This matrix separates Engine availability from Desktop implementation. An API ex
 | Retro Digital Design System | N/A | `DESKTOP_BRIDGE_MISSING` | A consistent restrained visual system is not yet complete. |
 | Command Palette / motion | N/A | `DESKTOP_BRIDGE_MISSING` | Keyboard workflow and motion system issue remains open. |
 
+## PR #25 feature-branch progress (not merged; verification pending)
+
+The table above is the `main` baseline. The following deltas exist only on
+`work/engine-audit-spatial-workbench` and must not be presented as shipped
+until PR #25 is merged and platform checks are complete.
+
+| Area | Branch implementation | Remaining evidence / gap |
+|---|---|---|
+| Task / foreground agent | Windows-only bounded MessagePack IPC v2 using nonce-bound `PromptWithReport`; real outcome is returned; status and Stop commands are wired to the Engine. | Synchronous request/reply; no stable request-ID `shell_v1` Start/Read/Cancel; CI and manual Windows verification pending; no step-level progress. |
+| Daemon / Session | Typed bridge and UI controls for Start/Status/Logs/Stop, Pause/Resume/Reset/Stop. | Need end-to-end lifecycle and safety/physical-takeover manual verification on Windows. |
+| Event ingestion | Bounded one-shot cursor batches, dedupe and overrun/gap handling replace the long-lived process assumption. | Event buffer is default-off and v0.5.2 cannot reliably distinguish disabled from empty from this read path; manual reconnect/overrun verification pending. |
+| Provider / Credential | Provider registry CRUD, route and test UI; named credential list/set/remove using stdin and never returning secret material. | Manual Windows and provider-specific tests; credential handling must be checked in logs/exports. |
+| Host disconnect | Rust/Tauri/TypeScript/AppState disconnect path and confirmed UI action added; exact six-host allowlist reused. | Head-commit CI and real host-app registration-removal test pending. |
+| Memory | UI copy now accurately explains that Engine Memory APIs exist while Desktop integration is pending. | No Memory read/add/edit/forget/reload bridge or UI yet. |
+| Dynamic Notch | Separate top-center Tauri window, compact/expanded/working sizes and Home composer duplication removed. | Multi-monitor selection, fullscreen policy, all status states, focus behavior and manual Windows QA pending. |
+
 ## Security and integrity requirements
 
 - No arbitrary shell or generic command IPC.
