@@ -58,6 +58,10 @@
       "deb"
     ],
     "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
       "nsis": {
         "installMode": "currentUser"
       }
@@ -79,5 +83,5 @@
   },
   "identifier": "com.deskdive.desktop",
   "productName": "DeskDive Desktop",
-  "version": "0.0.2"
+  "version": "0.0.3"
 }
