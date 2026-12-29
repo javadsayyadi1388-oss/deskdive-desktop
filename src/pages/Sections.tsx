@@ -69,7 +69,7 @@ export function Home() {
           </div>
         </div>
 
-        <div className={\`home-orb-wrap \${connected ? "is-ready" : "is-offline"}\`} aria-hidden="true">
+        <div className={`home-orb-wrap ${connected ? "is-ready" : "is-offline"}`} aria-hidden="true">
           <span className="home-orbit home-orbit-outer" />
           <span className="home-orbit home-orbit-inner" />
           <span className="home-orb-glow" />
@@ -98,7 +98,7 @@ export function Home() {
 
       <section className="home-metrics" aria-label={t("Workspace overview", "نمای کلی فضای کار")}>
         <div className="home-metric home-metric-engine">
-          <span className="home-metric-icon"><span className={\`orb \${connected ? "orb-ready" : "orb-waiting"}\`} /></span>
+          <span className="home-metric-icon"><span className={`orb ${connected ? "orb-ready" : "orb-waiting"}`} /></span>
           <span className="home-metric-copy">
             <small>{t("ENGINE STATUS", "وضعیت موتور")}</small>
             <strong>{connected ? t("Connected", "متصل") : t("Not connected", "متصل نیست")}</strong>
@@ -137,7 +137,7 @@ export function Home() {
           <div className="home-quick-list">
             <Row icon="power" title={connected ? t("Engine ready", "موتور آماده است") : t("Connect your engine", "اتصال موتور")}
               detail={connected
-                ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? \` · \${probe.executable}\` : ""}</span>
+                ? <span className="mono" dir="ltr">{probe?.version ?? ""}{probe?.executable ? ` · ${probe.executable}` : ""}</span>
                 : t("Finish setup to connect the local engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کن.")}
               end={connected ? <Badge tone="success">{t("Ready", "آماده")}</Badge>
                 : <button className="btn btn-small btn-primary" onClick={() => setOnboardingOpen(true)}>{t("Setup guide", "راهنما")}</button>} />
