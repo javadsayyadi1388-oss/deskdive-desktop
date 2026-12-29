@@ -192,14 +192,14 @@ export type MemoryAction = "list" | "add" | "forget" | "reload";
 export interface MemoryRequest {
   action: MemoryAction;
   entry?: string | null;
-  profile?: Json | null;
-  revision?: Json | null;
+  profile?: string | null;
+  revision?: number | null;
   index?: number | null;
 }
 export interface MemoryResult {
   action: MemoryAction;
-  profile: Json;
-  revision: Json;
+  profile: string;
+  revision: number;
   entries: string[];
   durationMs: number;
 }
