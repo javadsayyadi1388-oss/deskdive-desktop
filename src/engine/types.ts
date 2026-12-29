@@ -99,6 +99,7 @@ export interface EngineTaskResult {
 }
 
 export type EngineTaskUiState =
+  | "submitting"
   | "running"
   | "completed"
   | "planned"
@@ -113,4 +114,12 @@ export interface EngineTaskStateEvent {
   state: EngineTaskUiState;
   outcome?: EngineTaskOutcome;
   durationMs?: number;
+}
+
+export type EngineSessionState = "ready" | "listening" | "running" | "paused" | "editing" | "reviewing" | "terminated";
+
+export interface EngineTaskStatus {
+  sessionId: string;
+  state: EngineSessionState;
+  pauseCause: string | null;
 }
