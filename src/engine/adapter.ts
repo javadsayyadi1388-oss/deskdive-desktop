@@ -516,6 +516,14 @@ export async function connectHost(host: ConnectHost, configuredPath = ""): Promi
   return invoke<EngineRunResult>("engine_connect", { host, configuredPath: configuredPath.trim() || null });
 }
 
+export async function disconnectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
+  if (!CONNECT_HOSTS.includes(host)) {
+    throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
+  }
+  return invoke<EngineRunResult>("engine_disconnect", { host, configuredPath: configuredPath.trim() || null });
+}
+
+
 export interface EventStreamHandle {
   stop: () => Promise<void>;
 }
