@@ -220,6 +220,8 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         <div className="command-palette-footer">
           <span><kbd>↑</kbd><kbd>↓</kbd> {t("Navigate", "حرکت")}</span>
           <span><kbd>Enter</kbd> {t("Run command", "اجرای فرمان")}</span>
+          <span><kbd>Ctrl / ⌘ ,</kbd> {t("Settings", "تنظیمات")}</span>
+          <span><kbd>Ctrl / ⌘ R</kbd> {t("Refresh Engine", "به‌روزرسانی موتور")}</span>
           <span>{t("Only supported actions are listed", "فقط فرمان‌های پشتیبانی‌شده نمایش داده می‌شوند")}</span>
         </div>
       </div>
