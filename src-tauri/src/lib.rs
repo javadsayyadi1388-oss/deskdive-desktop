@@ -40,7 +40,7 @@ mod gui {
     use crate::engine::discovery::resolve_engine;
     use crate::engine::events::EventManager;
     use crate::engine::ipc_v2::{self, CommandOutcome, DaemonControlResult, SessionControlResult, TaskRunResult, TaskStatus};
-    use crate::engine::management::{self, CredentialRequest, ManagementResult, ProviderRequest};
+    use crate::engine::management::{self, ActivityQuery, CredentialRequest, ManagementResult, ProviderRequest, RecordingRequest};
     use crate::engine::runner::{argv_for_kind, run_kind, Semaphore};
     use crate::engine::types::EngineRunResult;
     use crate::{bar, prefs, tray};
@@ -231,6 +231,31 @@ mod gui {
         }).await.map_err(|error| format!("Credential worker failed: {error}"))?
     }
 
+
+    #[tauri::command]
+    pub async fn engine_activity_query(
+        request: ActivityQuery,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<ManagementResult, String> {
+        remember_configured(&state, &configured_path);
+        let path = configured_path.clone();
+        tauri::async_runtime::spawn_blocking(move || management::read_activity(path.as_deref(), request))
+            .await.map_err(|error| format!("Activity worker failed: {error}"))?
+    }
+
+    #[tauri::command]
+    pub async fn engine_recording_control(
+        request: RecordingRequest,
+        configured_path: Option<String>,
+        state: State<'_, AppState>,
+    ) -> Result<ManagementResult, String> {
+        remember_configured(&state, &configured_path);
+        let path = configured_path.clone();
+        tauri::async_runtime::spawn_blocking(move || management::recording_control(path.as_deref(), request))
+            .await.map_err(|error| format!("Recording worker failed: {error}"))?
+    }
+
     #[tauri::command]
     pub async fn engine_session_control(action: String) -> Result<SessionControlResult, String> {
         ipc_v2::control_session(&action).await
@@ -304,6 +329,8 @@ mod gui {
                 engine_task_status,
                 engine_provider_manage,
                 engine_credential_manage,
+                engine_activity_query,
+                engine_recording_control,
                 engine_session_control,
                 engine_daemon_control,
                 engine_task_stop,
