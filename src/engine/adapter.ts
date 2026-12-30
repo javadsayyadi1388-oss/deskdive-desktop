@@ -7,6 +7,23 @@ import type {
   EnginePhase,
   EngineProbe,
   EngineRunResult,
+  EngineObservationResult,
+  EngineTaskResult,
+  EngineTaskStatus,
+  EngineSessionControlAction,
+  EngineSessionControlResult,
+  EngineDaemonControlAction,
+  EngineDaemonControlResult,
+  ProviderRequest,
+  ManagementResult,
+  CredentialRequest,
+  ActivityQuery,
+  RecordingRequest,
+  VoiceRequest,
+  MemoryRequest,
+  MemoryResult,
+  EngineRuntimeSettingsResult,
+  EngineRuntimeSettingsPatch,
   HealthCheck,
   Json,
 } from "./types";
@@ -27,7 +44,7 @@ export const ENGINE_DOCS = "https://github.com/lymvista/DeskDive/tree/main/docs"
 export const ENGINE_RELEASES = "https://github.com/lymvista/DeskDive/releases";
 export const AUDIT_COMMIT = "14618ab32119b60b5bb238c6bb4e2f7264d063ee";
 export const AUDIT_RELEASE = "v0.5.2";
-export const GUI_VERSION = "0.1.0";
+export const GUI_VERSION = "0.0.3";
 
 export const CONNECT_HOSTS = [
   "claude-code",
@@ -83,12 +100,16 @@ export class EngineError extends Error {
 // Redaction used before diagnostics export, log copying and error display.
 // ---------------------------------------------------------------------------
 const REDACTIONS: Array<[RegExp, string]> = [
-  [/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/gi, "$1[redacted]"],
+  [/(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s"']+/gi, "$1[redacted]"],
   [/\b(sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{12,})\b/g, "[redacted]"],
-  [/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1[redacted]"],
-  [/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)["']?\s*[:=]\s*)["'][^"']*["']/gi, '$1"[redacted]"'],
+  [/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|SESSION)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1[redacted]"],
+  [/(["']?(?:x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|access[_-]?key|authorization|cookie|password|secret|credentials?)["']?\s*[:=]\s*)["'][^"']*["']/gi, '$1"[redacted]"'],
+  [/([?&#;](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|key|sig|signature|credential)=)[^&#;\s"']+/gi, "$1[redacted]"],
   [/(\bhttps?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[redacted]@"],
 ];
+
+const SENSITIVE_KEY = /token|secret|password|passwd|api[_-]?key|credential|private[_-]?key|access[_-]?key|authorization|cookie|session[_-]?id/i;
+const SENSITIVE_KEY_ALLOWLIST = /^(credential_name|api_key_env|credentialName|apiKeyEnv)$/;
 
 export function redact(text: string): string {
   let output = text ?? "";
@@ -103,7 +124,7 @@ export function redactValue(value: Json, depth = 0): Json {
   if (value && typeof value === "object") {
     const out: { [key: string]: Json } = {};
     for (const [key, child] of Object.entries(value)) {
-      if (/token|secret|password|passwd|api[_-]?key|credential/i.test(key)) {
+      if (SENSITIVE_KEY.test(key) && !SENSITIVE_KEY_ALLOWLIST.test(key)) {
         out[key] = "[redacted]";
       } else {
         out[key] = redactValue(child, depth + 1);
@@ -171,6 +192,8 @@ export function normalizeStatus(value: unknown): { state: CheckState; detail: st
   if (value === undefined || value === null) return { state: "unknown", detail: "not reported" };
   if (typeof value === "boolean") return { state: value ? "pass" : "fail", detail: value ? "yes" : "no" };
   if (typeof value === "string") {
+    if (/\b(not|no|never|non)[-_ ]?(ready|connected|available|enabled|running|healthy|ok|pass(?:ed)?)\b/i.test(value)
+      || /\bdisconnected\b/i.test(value)) return { state: "fail", detail: value };
     if (WARN_WORDS.test(value)) return { state: "warning", detail: value };
     if (FAIL_WORDS.test(value)) return { state: "fail", detail: value };
     if (OK_WORDS.test(value)) return { state: "pass", detail: value };
@@ -301,6 +324,30 @@ export function parseEventLine(line: string, index: number): EngineEvent | null 
   const sanitized = parsed === null ? null : redactValue(parsed);
   if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
     const obj = sanitized as Record<string, unknown>;
+    // Engine v0.5.2 Schema 1 envelope: stamp + session_id + single fact variant.
+    const stamp = obj.stamp && typeof obj.stamp === "object" && !Array.isArray(obj.stamp)
+      ? obj.stamp as Record<string, unknown> : null;
+    const fact = obj.fact && typeof obj.fact === "object" && !Array.isArray(obj.fact)
+      ? obj.fact as Record<string, unknown> : null;
+    if (stamp && fact && Object.keys(fact).length === 1) {
+      const [factKind, factPayload] = Object.entries(fact)[0];
+      const instanceId = typeof stamp.instance_id === "string" ? stamp.instance_id : "unknown-instance";
+      const sequence = typeof stamp.sequence === "string" ? stamp.sequence : String(index);
+      const isGap = factKind === "gap";
+      const gap = isGap && factPayload && typeof factPayload === "object" && !Array.isArray(factPayload)
+        ? factPayload as Record<string, unknown> : null;
+      return {
+        id: `${instanceId}:${sequence}`,
+        at: new Date().toISOString(),
+        category: "session",
+        level: isGap ? "warn" : "info",
+        title: isGap
+          ? `Event gap: sequences ${String(gap?.first_missing ?? "?")}–${String(gap?.last_missing ?? "?")} missing`
+          : factKind.replaceAll("_", " "),
+        detail: redact(shortText(factPayload, 240)),
+        raw: JSON.stringify(sanitized),
+      };
+    }
     const levelRaw = String(obj.level ?? obj.severity ?? "info").toLowerCase();
     const level: EngineEvent["level"] = ["trace", "debug", "info", "warn", "warning", "error"].includes(levelRaw)
       ? (levelRaw === "warning" ? "warn" : (levelRaw as EngineEvent["level"]))
@@ -412,12 +459,204 @@ export async function runEngine(
   });
 }
 
+/** Submit one real task through the authenticated Engine IPC v2 bridge. */
+export async function runEngineTask(prompt: string, configuredPath = ""): Promise<EngineTaskResult> {
+  const cleanPrompt = prompt.trim();
+  if (!cleanPrompt) {
+    throw new EngineError(makeError("EMPTY_TASK", "Enter a task before sending it.", "VALIDATION"));
+  }
+  if (cleanPrompt.length > 256 * 1024 || cleanPrompt.includes("\0")) {
+    throw new EngineError(makeError("INVALID_TASK", "Task text is invalid or exceeds 256 KiB.", "VALIDATION"));
+  }
+  return invoke<EngineTaskResult>("engine_task_run", {
+    prompt: cleanPrompt,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Read the authoritative Engine session state over IPC v2. */
+export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
+  return invoke<EngineTaskStatus>("engine_task_status", {});
+}
+
+/** Manage Engine providers through fixed provider CLI operations. */
+export async function manageEngineProvider(
+  request: ProviderRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_provider_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Manage credential metadata and set secrets through stdin inside Rust. */
+export async function manageEngineCredential(
+  request: CredentialRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_credential_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Read Engine History or Usage for a validated number of days. */
+export async function queryEngineActivity(
+  request: ActivityQuery,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  const days = Math.max(1, Math.min(365, Math.floor(request.days)));
+  return invoke<ManagementResult>("engine_activity_query", {
+    request: { area: request.area, days },
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Start, inspect or stop the Engine-owned recording lifecycle. */
+export async function controlEngineRecording(
+  request: RecordingRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  return invoke<ManagementResult>("engine_recording_control", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Run Engine doctor microphone enumeration or local 3-second input test. */
+export async function manageEngineVoice(
+  request: VoiceRequest,
+  configuredPath = "",
+): Promise<ManagementResult> {
+  if (request.action !== "list" && request.action !== "test") {
+    throw new EngineError(makeError("INVALID_VOICE_ACTION", "Unsupported microphone diagnostic action.", "VALIDATION"));
+  }
+  if (request.action === "list" && request.device) {
+    throw new EngineError(makeError("INVALID_VOICE_REQUEST", "Device must be empty when listing microphones.", "VALIDATION"));
+  }
+  if (request.device && (request.device.trim().length > 1024 || /[\\r\\n\\0]/.test(request.device))) {
+    throw new EngineError(makeError("INVALID_MICROPHONE_ID", "Invalid microphone identifier.", "VALIDATION"));
+  }
+  return invoke<ManagementResult>("engine_voice_manage", {
+    request: { action: request.action, device: request.device?.trim() || null },
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+
+/** Request one explicit screen capture from the pinned Engine. No background capture is started. */
+export async function observeEngineDesktop(
+  monitorId: string | null = null,
+  configuredPath = "",
+): Promise<EngineObservationResult> {
+  if (monitorId && (monitorId.trim().length > 256 || monitorId.includes("\0"))) {
+    throw new EngineError(makeError("INVALID_MONITOR", "Invalid monitor identifier.", "VALIDATION"));
+  }
+  return invoke<EngineObservationResult>("engine_observe", {
+    monitorId: monitorId?.trim() || null,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Read the authoritative RuntimeSettings snapshot owned by the Engine. */
+export async function getEngineRuntimeSettings(configuredPath = ""): Promise<EngineRuntimeSettingsResult> {
+  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_get", {
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Update only the closed RuntimeSettingsPatch fields supported by Engine v0.5.2. */
+export async function updateEngineRuntimeSettings(
+  patch: EngineRuntimeSettingsPatch,
+  configuredPath = "",
+): Promise<EngineRuntimeSettingsResult> {
+  const keys = Object.keys(patch);
+  const allowed = new Set(["mode", "pacing", "motion_trail", "skin", "locale", "hud_anchor", "hud_style", "muted"]);
+  if (!keys.length || keys.some((key) => !allowed.has(key))) {
+    throw new EngineError(makeError("INVALID_RUNTIME_SETTINGS", "Runtime settings update is empty or contains an unsupported field.", "VALIDATION"));
+  }
+  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_update", {
+    patch,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Manage profile memory through authenticated Engine IPC v2; never process argv. */
+export async function manageEngineMemory(
+  request: MemoryRequest,
+  configuredPath = "",
+): Promise<MemoryResult> {
+  if (request.action === "add" && (!request.entry?.trim() || request.entry.length > 1500 || request.entry.includes("\0"))) {
+    throw new EngineError(makeError("INVALID_MEMORY_ENTRY", "Memory entries must contain 1–1500 characters and no NUL bytes.", "VALIDATION"));
+  }
+  if (request.action === "forget" && (request.index == null || request.profile == null || request.revision == null)) {
+    throw new EngineError(makeError("STALE_MEMORY", "Reload Memory before removing an entry.", "VALIDATION"));
+  }
+  return invoke<MemoryResult>("engine_memory_manage", {
+    request,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+
+/** Run a closed, typed Engine daemon action. No free-form argv is accepted. */
+export async function controlEngineDaemon(
+  action: EngineDaemonControlAction,
+  configuredPath = "",
+): Promise<EngineDaemonControlResult> {
+  return invoke<EngineDaemonControlResult>("engine_daemon_control", {
+    action,
+    configuredPath: configuredPath.trim() || null,
+  });
+}
+
+/** Request an allowlisted Session action; Engine approvals remain authoritative. */
+export async function controlEngineSession(action: EngineSessionControlAction): Promise<EngineSessionControlResult> {
+  return invoke<EngineSessionControlResult>("engine_session_control", { action });
+}
+
+/** Stop the Engine-owned active session operation. */
+export async function stopEngineTask(): Promise<void> {
+  await invoke<void>("engine_task_stop", {});
+}
+
+/** Open the separate topmost Dynamic Notch; never change the main window route. */
+export async function openDynamicNotch(): Promise<void> {
+  await invoke<void>("bar_show", {});
+}
+
+
+export type ConnectOutcome = "added" | "updated" | "already_connected" | "removed" | "already_disconnected" | "unknown";
+
+/** Engine v0.5.2 `--json connect/disconnect` returns a bare outcome string.
+ *  `already_connected` may keep a stale/customized entry and
+ *  `already_disconnected` may leave a customized entry in place, so neither
+ *  proves current registration state. */
+export function parseConnectOutcome(result: EngineRunResult): ConnectOutcome {
+  if (!result.ok) return "unknown";
+  try {
+    const parsed: unknown = JSON.parse(result.stdout.trim());
+    if (parsed === "added" || parsed === "updated" || parsed === "already_connected"
+      || parsed === "removed" || parsed === "already_disconnected") return parsed;
+  } catch { /* fall through */ }
+  return "unknown";
+}
+
 export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
   if (!CONNECT_HOSTS.includes(host)) {
     throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
   }
   return invoke<EngineRunResult>("engine_connect", { host, configuredPath: configuredPath.trim() || null });
 }
+
+export async function disconnectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
+  if (!CONNECT_HOSTS.includes(host)) {
+    throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
+  }
+  return invoke<EngineRunResult>("engine_disconnect", { host, configuredPath: configuredPath.trim() || null });
+}
+
 
 export interface EventStreamHandle {
   stop: () => Promise<void>;
@@ -438,22 +677,31 @@ export async function startEventStream(
     throw new EngineError(makeError("NO_EVENT_API", "The desktop bridge did not expose the event API.", "ENGINE"));
   }
   let counter = 0;
-  const unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
+  let unlisten: (() => void) | null = null;
+  let ended = false;
+  const release = () => { if (!ended) { ended = true; unlisten?.(); } };
+  unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
     const data = payload.payload;
     if (data.done) {
+      release();
       onEnd(data.error || "event stream closed");
       return;
     }
     const event = parseEventLine(data.line, counter++);
     if (event) onEvent(event, event.raw);
   });
-  await invoke("start_events", {});
+  try {
+    await invoke("start_events", {});
+  } catch (error) {
+    release();
+    throw error;
+  }
   return {
     stop: async () => {
       try {
         await invoke("stop_events", {});
       } finally {
-        unlisten();
+        release();
       }
     },
   };

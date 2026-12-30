@@ -1,277 +1,239 @@
-# IPC Contract — Frontend ⇄ Rust Backend ⇄ DeskDive Engine
+# IPC contract — Desktop ⇄ Rust ⇄ DeskDive Engine
 
-This is the fixed contract between the React frontend (`src/engine/adapter.ts`,
-`src/engine/types.ts`) and the Tauri Rust backend (`src-tauri/`). Both sides are
-developed against this document; changing a name, shape, or allowlist entry here
-requires changing this document, the frontend adapter, the Rust backend, and the
-tests in the same commit.
+This document describes two distinct boundaries:
 
-Status at writing: the frontend side is implemented. The Rust backend
-(`src-tauri/`) is being built against this contract and has **not yet been
-verified against a real DeskDive engine on Windows**. Items marked
-**(backend requirement)** are obligations for the Rust side taken from the
-technical plan (§6); they must be confirmed by reading the Rust code and by the
-Windows checklist (`docs/windows-checklist.md`), not assumed.
+1. **Tauri IPC:** React frontend to the DeskDive Desktop Rust backend.
+2. **Engine IPC/CLI:** Desktop Rust backend to the pinned DeskDive Engine v0.5.2.
 
-Engine reference: DeskDive `v0.5.2`, audit commit
-`14618ab32119b60b5bb238c6bb4e2f7264d063ee`
-(`AUDIT_RELEASE` / `AUDIT_COMMIT` in `src/engine/adapter.ts`).
+Do not confuse a Tauri command with an Engine command. The authoritative upstream capability inventory and binary provenance are in [engine-capability-map.md](./engine-capability-map.md).
 
----
+## 1. Pinned Engine and compatibility
 
-## 1. Transport
+- Upstream: [lymvista/DeskDive](https://github.com/lymvista/DeskDive)
+- Pinned version: `v0.5.2`
+- Tagged source commit: `629a2292328dca6d7052e32d193662d581e40d87`
+- Windows x64 archive SHA-256: `87f4403df4c82e10c890abe1c32ebd64fa3e3fb4b57b97002eb52a923bbed8b1`
+- Pin in source: `scripts/fetch-engine.mjs`.
 
-- Tauri IPC only. The frontend calls `window.__TAURI__.core.invoke(cmd, args)`
-  and subscribes with `window.__TAURI__.event.listen(name, handler)`.
-- The frontend never executes OS commands directly, never builds a shell
-  string, and never passes free-form user input as argv.
-- If `window.__TAURI__.core.invoke` is absent (plain browser), the adapter is
-  in disconnected mode: `probeEngine()` returns a disconnected probe and every
-  engine action throws `EngineError` with code `NO_BRIDGE`. No sample or mock
-  engine data is shown as if it were live.
-- Tauri capabilities/permissions must be minimal: only the commands in §2 and
-  the event in §5 are exposed to the webview **(backend requirement)**.
+The exact CLI command list, IPC v2 schema, event schema, host protocol, platform constraints, and release evidence are recorded in [engine-capability-map.md](./engine-capability-map.md).
 
-## 2. Commands (invoke)
+## 2. Current Tauri IPC (main branch baseline)
 
-Exactly four commands exist. There is no generic "run command" command.
+The current Tauri backend registers these commands in `src-tauri/src/lib.rs`:
 
-| Command | Args (JSON) | Returns | Purpose |
-|---|---|---|---|
-| `engine_run` | `{ kind: EngineCommandKind, configuredPath: string \| null }` | `EngineRunResult` | Run one allowlisted one-shot engine command (§3) |
-| `engine_connect` | `{ host: ConnectHost, configuredPath: string \| null }` | `EngineRunResult` | Register the engine's MCP server with one allowlisted host (§4) |
-| `start_events` | `{}` | `void` | Start streaming `events --jsonl` (§5) |
-| `stop_events` | `{}` | `void` | Stop the event stream; must be idempotent (§5) |
-
-Argument conventions:
-
-- `configuredPath` is the user-configured engine path from settings, trimmed
-  by the frontend; empty/whitespace becomes `null`. `null` means "use engine
-  discovery" (§7). The backend must treat the value as a single filesystem
-  path — never split it, never interpolate it into a shell string.
-- `start_events` / `stop_events` take **no** `configuredPath` (current
-  contract). The backend therefore starts the event stream using the same
-  discovery rules as §7 (including a previously configured path if it keeps
-  one). If events ever need an explicit path, that is a contract change.
-- Unknown `kind` / `host` values must be rejected by the backend without
-  spawning any process **(backend requirement)**. The frontend also validates
-  `host` against `CONNECT_HOSTS` before invoking and throws `BAD_HOST`.
-
-## 3. `engine_run` kinds and the argv allowlist
-
-`EngineCommandKind` (`src/engine/types.ts`) is exactly:
-
-```ts
-type EngineCommandKind = "probe" | "help" | "doctor" | "doctor_auth" | "self_check";
-```
-
-Each kind maps to a fixed argv appended to the discovered `deskdive`
-executable. No other argv may ever be constructed from a kind:
-
-| `kind` | argv (separate elements, no shell) | Used for |
+| Command | Args | Purpose |
 |---|---|---|
-| `probe` | `["--version"]` | Detect engine, read version (`probeEngine`) |
-| `help` | `["--help"]` | List engine subcommands (`parseHelpCommands`) |
-| `doctor` | `["doctor", "--json"]` | Health/status JSON (`extractFacts`) |
-| `doctor_auth` | `["doctor", "--json", "--auth"]` | Health JSON including auth checks |
-| `self_check` | `["self-check"]` | Engine built-in self check |
+| `engine_run` | `{ kind, configuredPath }` | Run one of the fixed one-shot diagnostics below. |
+| `engine_connect` | `{ host, configuredPath }` | Register one host from the closed six-host allowlist. |
+| `start_events` | `{}` | Start the current event reader. This currently uses the incorrect long-lived-child assumption described in §5. |
+| `stop_events` | `{}` | Stop the current event reader; idempotent. |
+| `prefs_get` | `{}` | Read Desktop-only preferences (no Engine secrets). |
+| `prefs_set` | `{ prefs }` | Persist Desktop-only preferences (no Engine secrets). |
 
-Notes:
+The Tauri event name currently used is `engine-event`; payload type is `{ line: string; done?: boolean; error?: string }`.
 
-- The frontend probes with `probe` first; only if that succeeds does it call
-  `help`. A failed `help` is non-fatal (commands list stays empty).
-- The exact `doctor --json` schema is **not yet verified** against the real
-  engine on Windows. The frontend parses it tolerantly
-  (`extractFacts`/`normalizeStatus` in `adapter.ts`): unknown fields are
-  ignored, missing fields display as "not reported"/unknown, never invented.
-  When the real schema is captured, tighten the parser and its tests.
+### Fixed `engine_run` allowlist
 
-## 4. `engine_connect` hosts
+| kind | exact argv |
+|---|---|
+| `probe` | `["--version"]` |
+| `help` | `["--help"]` |
+| `doctor` | `["doctor", "--json"]` |
+| `doctor_auth` | `["doctor", "--json", "--auth"]` |
+| `self_check` | `["self-check"]` |
 
-`CONNECT_HOSTS` (`src/engine/adapter.ts`) is exactly these six values, and
-`ConnectHost` is their union type:
+### Fixed `engine_connect` host allowlist
 
-```ts
-const CONNECT_HOSTS = [
-  "claude-code",
-  "codex",
-  "opencode",
-  "cursor",
-  "antigravity",
-  "github-copilot",
-] as const;
+`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`, `github-copilot`.
+
+No generic command kind, free-form host, shell, or frontend-supplied argv is allowed.
+
+### Current result shape
+
+`EngineRunResult` returns `kind`, `ok`, `code`, `stdout`, `stderr`, `durationMs`, `timedOut`. Ordinary Engine failures resolve to a structured failure result; bridge-level errors may reject. The Rust runner caps stdout and stderr independently at 1 MiB and reports truncation.
+
+### PR #25 feature-branch delta (not yet merged)
+
+The feature branch `work/engine-audit-spatial-workbench` adds a typed Tauri command:
+
+| Command | Args | Purpose |
+|---|---|---|
+| `engine_disconnect` | `{ host, configuredPath }` | Invoke the pinned Engine's exact `disconnect <host>` operation for one of the six allowlisted hosts. |
+
+The Rust bridge uses the same closed `ALLOWED_HOSTS` set and 30-second fixed timeout as connect. The only process arguments are the constant subcommand `disconnect` and the validated host; there is no frontend-provided argv or generic shell facility. Frontend state records the operation as `disconnect:<host>`, and the UI requires explicit confirmation before removing the host registration.
+
+This branch addition remains **unverified** until the head commit passes CI and a Windows manual test confirms registration is removed in the selected host app. This subsection describes PR work, not the current `main` branch baseline.
+
+The branch also adds `engine_observe`, a one-shot authenticated observation request:
+
+| Command | Args | Purpose |
+|---|---|---|
+| `engine_observe` | `{ monitorId?, configuredPath? }` | Request one `Observe(CaptureRequest)` frame from the pinned Engine and return typed screen metadata. |
+
+The CaptureRequest is bounded to a maximum requested raster of 1600×900. The monitor identifier is optional and validated before the IPC request. The client does not request `jpeg_bin_v1`; the v0.5.2 image serializer therefore returns the JPEG as a MessagePack byte sequence, which is decoded into a Rust byte vector. Desktop validates JPEG markers and caps the image at 16 MiB before returning a data URL to the React view. The result includes observation ID, desktop bounds, monitor metadata, optional active-window metadata and pointer state.
+
+This is deliberately a **single explicit snapshot**, initiated by the user's Capture button. It does not start continuous screen capture or background recording. The image is kept in the current Live view state and is not written to Desktop history or preferences. The UI currently offers monitor selection based on metadata returned by the first capture; full monitor selection before the first capture, streaming, cross-platform transports and manual Windows verification remain future work. Do not mark the Live observation issue complete until the head commit passes CI and the capture/permission behavior is manually tested on Windows.
+
+The feature branch also adds `engine_voice_manage`, a closed microphone-diagnostics wrapper around the pinned Engine CLI:
+
+| Action | Exact argv shape | Result |
+|---|---|---|
+| `list` | `--json doctor --list-microphones` | Engine-returned microphone IDs and display names. |
+| `test` (default device) | `--json doctor --test-microphone` | Engine-run local three-second microphone test report. |
+| `test` (selected device) | `--json doctor --test-microphone=<validated-id>` | Same report for one enumerated microphone ID. |
+
+The operation and device ID are validated; the ID is passed as one separated process argument and cannot create extra argv entries. The diagnostic uses the Engine's own audio implementation, and upstream documents that it does not save or upload captured audio. The Desktop Voice panel therefore verifies device enumeration and local input only. Persistent voice conversation / speech-to-text / spoken model responses are not wired into the Desktop session yet and are not represented as implemented.
+
+The feature branch also exposes the exact v0.5.2 `UpdateSettings(RuntimeSettingsPatch)` request and `Settings(RuntimeSettings)` response through typed Tauri commands:
+
+| Field (wire name) | Accepted values / validation |
+|---|---|
+| `mode` | `standard`, `step_confirm`, `dry_run`, `guide` |
+| `pacing` | `calm`, `standard`, `fast` |
+| `motion_trail` | boolean |
+| `skin` | non-empty local identifier, max 64 ASCII alphanumeric / `-` / `_` / `.` |
+| `locale` | `en`, `zh-CN`, `ja`, `ko`, `es`, `pt-BR`, `ru`, `de`, `tr` (the Engine does not accept `fa` in this release) |
+| `hud_anchor` | `top-left`, `top-right`, `middle-left`, `middle-right`, `bottom-left`, `bottom-right` |
+| `hud_style` | `companion`, `pill`, `tray-only` |
+| `muted` | boolean |
+
+The branch reads the authoritative settings revision from `StatusCurrent` and applies a non-empty, closed-field patch only. Execution-mode changes require explicit UI confirmation. These settings are daemon-owned runtime state, not Desktop-only preferences.
+
+This API does **not** expose general ReviewPolicy, protected-app allowlist, excluded-app, physical-takeover, or arbitrary policy editing. Those remain Engine-owned and must not be presented as live editable settings in Desktop. The runtime settings bridge still requires exact MessagePack tests, latest-head CI and Windows manual read/update/restart verification before issue acceptance.
+
+
+
+
+The branch also adds `engine_memory_manage` for the Engine's authenticated Memory IPC v2 operations:
+
+| Action | Exact Engine IPC request | Safety / semantics |
+|---|---|---|
+| `list` | `MemoryRead { profile? }` | Reads the Engine-selected profile snapshot. |
+| `add` | `MemoryAppend { profile?, entry }` | Entry is capped at 1,500 characters and must not be blank or contain NUL; Engine validation remains authoritative. |
+| `forget` | `MemoryForget { profile, revision, index }` | Requires the prior profile+revision snapshot, so the Engine rejects stale edits rather than deleting against changed data. |
+| `reload` | `MemoryReload` | Asks the Engine to reload its active profile after external editing. |
+
+Memory text travels only inside the authenticated current-user IPC v2 pipe. It is not sent through process arguments, environment variables, Desktop command history, or logs. The Memory UI keeps the current snapshot in view state only. The pinned Engine exposes append/forget/reload, not a generic full-document replacement API; full document editing therefore remains in the Engine-configured external editor. Branch CI and Windows manual IPC tests are still required before this bridge is considered verified.
+
+
+
+## 3. Engine v0.5.2 local IPC v2 target contract
+
+This is the Engine-side protocol that new Desktop bridges must implement. Its canonical schema is upstream tagged source, not a locally invented variant.
+
+### Wire transport
+
+- `IpcWireRequest { protocol_version, request, jpeg_bin_v1? }`
+- Protocol version: v2.
+- Frame: 4-byte big-endian u32 length followed by a named MessagePack object.
+- Request cap: 1 MiB; response cap: 64 MiB in upstream source. Desktop must enforce bounds before allocation.
+- Windows: local named pipe `\\.\pipe\deskdive-ipc-{current-user-SID}`; Engine locks the pipe to the current SID, rejects remote clients and verifies peer ownership.
+- Unix: local runtime Unix socket with owner and permission checks; resolve it using the upstream runtime-scope algorithm.
+- `StatusCurrent` returns the current status projection and Engine instance metadata. Validate protocol and instance before any capability-dependent operation.
+
+### Current Desktop Task path: PromptWithReport
+
+The first Windows Desktop implementation uses the exact v0.5.2 `IpcRequest::PromptWithReport { text, nonce }` request. The client:
+
+1. Opens the current-user named pipe at the Engine's documented endpoint and verifies the pipe owner SID.
+2. Requests `StatusCurrent`, reads `status.instance.nonce` and verifies the IPC protocol version.
+3. Ensures the resident daemon is running using the fixed allowlisted invocation `daemon start` (never a user-supplied command).
+4. Sends `PromptWithReport` with that nonce and the prompt inside the bounded MessagePack frame. Prompt text is never added to process arguments, environment variables or logs.
+5. Reads a real `PromptReport` terminal outcome and the authoritative session ID/status. The UI distinguishes completed, planned, applied-unverified, cancelled, failed and stopped outcomes.
+
+The current bridge is Windows-only and still requires CI plus a manual Windows handshake/task/stop test before it is considered verified. It is a synchronous request/reply path with a separate 30-minute Task timeout and 20-second status/stop timeout. The UI can poll current Session status while the request is in flight; this does not represent step-level progress.
+
+### Optional shell_v1 Task lifecycle
+
+The Engine also has an additive `shell_v1` capability. The separate `IpcRequest::Shell(ShellRequest)` contract is only available after `StatusCurrent` reports `shell_v1=true`:
+
+```text
+ShellRequest:
+  Select { profile: string }
+  Start { request_id: UUID, prompt: string }
+  Read { request_id: UUID }
+  Cancel { request_id: UUID }
+  NewSession
 ```
 
-| `host` | argv |
-|---|---|
-| any of the six above | `["connect", "<host>"]` |
+Response:
 
-The host string is passed as one argv element, taken only from the allowlist
-above — never from free-form input. The UI must explain what will be
-registered before invoking, and must show the engine's real result (success or
-its own error text), not a presumed success.
-
-## 5. Event stream: `start_events` / `stop_events` / `engine-event`
-
-- `start_events` spawns the long-lived child `deskdive events --jsonl`
-  **(backend requirement)** and forwards its stdout **line by line**.
-- Each line is emitted to the webview as a Tauri event named exactly
-  `engine-event` with payload:
-
-  ```ts
-  { line: string; done?: boolean; error?: string }
-  ```
-
-  - Normal line: `{ line: "<one raw stdout line, without trailing newline>" }`.
-  - Stream end (child exited, was killed, or failed to start):
-    `{ line: "", done: true, error?: "<human-readable reason>" }`.
-    The frontend checks `done` before reading `line`, but the backend must
-    still send `line: ""` so the payload always matches the type.
-  - Exactly one `done` payload per `start_events` call **(backend
-    requirement)**. A silent stream death is a bug: engine disconnect must
-    surface in the UI as an understandable error.
-- The frontend parses each line with `parseEventLine(line, index)`:
-  - JSON object lines: `level`/`severity` normalized (`warning` → `warn`;
-    unknown/missing → `info`), timestamp from `at`/`time`/`timestamp`/`ts`
-    (numeric seconds or milliseconds → ISO), title from
-    `event`/`kind`/`type`/`message`, category from
-    `category`/`source`/`module`/`kind`.
-  - Non-JSON lines (including JSON arrays/primitives) become raw `info`
-    events in category `raw`. Empty/whitespace lines are dropped (`null`).
-- `stop_events` terminates the child cleanly and is idempotent: calling it
-  when nothing is running succeeds. Starting again after a stop must not leak
-  the previous child process **(backend requirement)**. The frontend's
-  `stop()` always unlistens, even if `stop_events` rejects.
-- If the Tauri event API is missing, the frontend throws `NO_EVENT_API`
-  instead of pretending to stream.
-
-## 6. Result shape: `EngineRunResult`
-
-Every `engine_run` / `engine_connect` call resolves (does not reject) with:
-
-```ts
-interface EngineRunResult {
-  kind: string;          // echoes the requested kind (or "connect:<host>" — see below)
-  ok: boolean;           // true iff the process exited with code 0 and did not time out
-  code: number | null;   // process exit code; null if it never ran / was killed / timed out
-  stdout: string;        // captured stdout, capped (§8), UTF-8 (lossy is acceptable)
-  stderr: string;        // captured stderr, capped (§8), UTF-8 (lossy is acceptable)
-  durationMs: number;    // wall-clock duration of the run in milliseconds
-  timedOut: boolean;     // true iff the backend killed the process at the timeout
+```text
+IpcResponse::Shell {
+  outcome: Option<CommandOutcome>,
+  text: Option<String>,
+  error: Option<String>
 }
 ```
 
-Contract details the frontend depends on:
+This optional request-ID-based lifecycle is not yet exposed by Desktop. Before doing so:
+- Negotiate `shell_v1=true`; never assume it is available.
+- Generate a stable UUID per request and retain it across retries/reconnects.
+- If Start acknowledgement is ambiguous, call Read with that same UUID; do not replay Start.
+- Cancel the same UUID; do not claim a stop until Engine reports cancellation/terminal state.
+- Enforce one active task/owner as required by Engine.
+- The prompt remains inside the bounded MessagePack local IPC frame, never argv, shell, environment variables, logs or crash diagnostics.
+- Do not add a generic `engine_exec` string command.
+- Confirm/HUD, approval, policy and physical takeover remain entirely Engine-owned.
 
-- Field names are camelCase exactly as above (`durationMs`, `timedOut`). In
-  Rust this means `#[serde(rename_all = "camelCase")]` on the result struct.
-- `kind` echoes the requested kind string. For `engine_connect` the backend
-  should return `kind: "connect"` (or `"connect:<host>"`); the frontend does
-  not branch on it, but history/diagnostics display it. Pick one in the Rust
-  code and keep it stable.
-- Engine-not-found signaling: if the executable cannot be found or started,
-  return `ok: false`, `code: null`, and include the literal marker
-  `ENGINE_NOT_FOUND` in `stderr`. The frontend uses this explicit marker
-  to classify `not-found`; a null exit code without that marker is an
-  execution error (including timeout), not proof that the engine is absent.
-  Do not reject the invoke promise for ordinary engine failures — rejection
-  is reserved for bridge-level failures and surfaces as `BRIDGE_ERROR`.
-- Timeout signaling: return `timedOut: true`, `code: null`, and include
-  `ENGINE_TIMEOUT` in stderr. The UI reports a timeout-specific error.
-- Executable path reporting: on a successful `probe`, the backend should
-  include a line `DeskDive at <absolute path>` in `stderr` (preferred) or
-  `stdout`. The frontend extracts the path with `/DeskDive at ([^\r\n]+)/i`
-  for display in Settings/About. Without that line the UI shows the version
-  but no path. The version itself is parsed from the first non-empty stdout
-  line of `probe` (`parseVersion`).
-- All text shown to the user or exported passes through `redact()` /
-  `redactValue()` in the frontend first (Bearer tokens, `sk-`/`hf_`/`ghp_`/
-  `AIza` keys, `*_TOKEN`/`*_SECRET`/`API_KEY=` assignments, URL credentials).
+### Other Engine requests
 
-## 7. Engine discovery (backend requirement)
+The v2 closed request enum includes `StatusCurrent`, `Pause`, `Resume`, `Stop`, `ResetSession`, `Shutdown`, `UpdateSettings`, `ReadSessionEvents`, `MemoryRead/Append/Forget/Reload`, `RecordStart/Status/Stop`, `Observe`, `ObserveRoi`, `ObserveSince`, submit variants, and a nonce-bound `External` request. Implement only those whose exact serialization and safety semantics are covered by upstream source and tests.
 
-When `configuredPath` is `null`, the backend searches in this order:
+## 4. Event reader correction — v0.5.2 behavior
 
-1. The user-configured path (when provided, it wins over everything).
-2. Next to the DeskDive Desktop executable.
-3. `%LOCALAPPDATA%\DeskDiveDesktop\engine\deskdive.exe`.
-4. Common install locations.
-5. `PATH`.
+The previous Desktop contract incorrectly described `deskdive events --jsonl` as a long-lived child process. The pinned Engine documentation explicitly specifies:
 
-Rules:
+```sh
+deskdive events --jsonl --after 0
+deskdive events --jsonl --after 42
+```
 
-- A candidate is validated by running it with `--version` (the `probe` kind)
-  before it is trusted for any other command.
-- Invalid paths, directories, and non-executable files are rejected; no
-  command ever runs from an unverified path.
-- Discovery failure is reported via the `ENGINE_NOT_FOUND` convention in §6,
-  with a message the UI can show plus a next step (install the engine or set
-  the path in Settings).
+Each call reads a **one-shot cursor batch** from the optional, bounded event ring buffer. Event collection requires `[session_events] enabled = true` and is off by default. The Engine also offers local IPC v2 `ReadSessionEvents { after }`.
 
-## 8. Timeouts and output caps (backend requirement)
+Therefore:
+- Do not treat child lifetime as the event subscription lifetime.
+- The current Desktop implementation runs bounded one-shot CLI batches using fixed `events --jsonl --after <decimal-cursor>` arguments. It begins at cursor 0 to discover the Engine `instance_id`, then resumes from the last committed cursor; it keeps the cursor in the in-process EventManager across stop/start and resets it when the daemon instance changes.
+- Cursor sequence values are decimal strings; preserve them as strings or parse safely to u64.
+- Advance only after parsing a valid returned event, including `gap` records. Drop duplicate sequences and preserve returned order.
+- Poll interval is 850 ms; each CLI batch has an 8-second timeout, 1 MiB stdout cap, 256 KiB line cap and 4096-event processing cap. Stop does not block the UI; an in-flight batch finishes within its timeout and is discarded.
+- Engine v0.5.2 returns an empty list when event collection is disabled. The current Desktop reader cannot distinguish disabled from a quiet empty ring because the pinned wire reply has no explicit enabled flag; UI must therefore say "no events received" rather than claim the event system is enabled. A follow-up Engine status/config capability is required for a definitive disabled state.
+- Report `gap` (ring-buffer overrun), empty batch, timeout, malformed event and disconnected Engine distinctly where the wire provides enough information.
+- Do not imply screenshots, prompts, typed strings, clipboard content, key identities, window titles or OCR prose are in the event facts; the schema expressly excludes them.
+- Redact before frontend state and diagnostics even though the upstream event facts are designed to exclude sensitive data.
 
-| Limit | Value |
-|---|---|
-| `probe`, `help`, `doctor`, `doctor_auth`, `engine_connect` timeout | 15 s |
-| `self_check` timeout | 30 s |
-| stdout cap | 1 MiB |
-| stderr cap | 1 MiB |
-| Event stream | no total timeout; per-line forwarding; killed only by `stop_events`, app exit, or child death |
+## 5. Data and security rules
 
-- On timeout the child process is killed (whole tree if it spawned helpers),
-  and the result returns `ok: false`, `code: null`, `timedOut: true`, with
-  whatever partial output was captured.
-- Output beyond a cap is truncated, not buffered unboundedly; truncation must
-  be visible (e.g. a trailing marker line) so diagnostics are not silently
-  incomplete.
-- Runs are async and must not block the UI thread; heavy commands are not run
-  concurrently without bound.
+1. **Closed, typed allowlists only.** No arbitrary shell or free-form command execution.
+2. **No sensitive argv.** Never put task prompts, credentials, or other user-supplied secret content in process arguments or environment variables.
+3. **Credential transport.** The upstream `credential set NAME --stdin` uses stdin. Secret values must not enter logs, UI preferences, browser storage, exports, telemetry or crash reports. Show metadata only.
+4. **Engine authority.** Keep Engine Confirm/HUD, review, protected-entry checks, policy, excluded apps and physical takeover authoritative. An attached Desktop client cannot grant itself approval or clear local resume requirements.
+5. **Bounded transport.** Use explicit frame sizes, read/write deadlines, output caps and cancellation handling.
+6. **Honest state.** UI state comes from Engine acknowledgements/events/status. No optimistic fake progress, simulated microphone state or presumed success.
+7. **Minimum permissions.** Tauri capabilities expose only commands required by each window. The bar and main window must not have unnecessary filesystem/command permissions.
+8. **Platform-aware UI.** Query actual Engine capabilities. Do not claim actuation on Wayland or other limited surfaces when the Engine says it is unavailable.
 
-## 9. Safety rules (both sides)
+## 6. Error and lifecycle handling
 
-1. **Allowlist only.** The backend executes exactly the argv in §3–§5. No
-   shell (`cmd`, `powershell`, `sh`) is ever involved; argv elements are
-   passed separately via `std::process::Command`.
-2. **No user input in argv.** The only variable argv element in the whole
-   contract is `<host>`, and only from the six-value allowlist. Paths are
-   executable locations, never arguments.
-3. **Confirm is never bypassed.** High-impact action approval stays in the
-   engine's own local HUD. The GUI must not grow an alternative approval path,
-   an auto-approve flag, or a direct mouse/keyboard/capture implementation
-   that sidesteps the engine.
-4. **No secrets in the GUI.** API keys and credentials are managed by the
-   engine. The GUI stores no keys in prefs/logs, and redacts before display,
-   copy, or export (§6).
-5. **Honest state.** Missing engine, missing fields, and failed commands are
-   shown as such ("not reported", `not-found`, the engine's own error). No
-   sample data, no presumed success, no invented status.
-6. **Minimal Tauri permissions.** Each window gets only the capabilities it
-   needs; the four commands and one event above are the entire bridge surface.
+- Distinguish missing Engine, unsupported protocol, missing capability, busy owner, local permission failure, timeout, cancellation, stale request UUID, and Engine error.
+- When the main window closes/hides, a task's Engine owner lifecycle must not be changed unless the user explicitly requests it.
+- Reconnect by reading authoritative status and outstanding request UUIDs; do not create a second foreground task.
+- On shutdown, release only resources owned by Desktop and follow Engine cancellation semantics.
 
-## 10. Frontend error codes
+## 7. Test requirements
 
-Thrown as `EngineError` with an `AppErrorShape`
-(`{ code, message, userMessage, category, recoverable, details? }`):
+- Rust unit tests for exact MessagePack fixtures, frame size caps, malformed/truncated frames, protocol mismatch, shell capability negotiation, stable UUID retries and response/error decoding.
+- Integration tests against the pinned Windows Engine binary: status, task start/read/cancel, session control, event cursor and default-off behavior.
+- Security tests: prompt never occurs in child argv or log output; secret redaction; remote named-pipe connection denied by the Engine.
+- Manual Windows checklist evidence in `docs/windows-checklist.md` before marking engine-backed issues complete.
 
-| Code | When | Category |
-|---|---|---|
-| `NO_BRIDGE` | Engine action attempted without the Tauri bridge (browser) | `CONNECTION` |
-| `BAD_HOST` | `connectHost` called with a host outside `CONNECT_HOSTS` | `VALIDATION` |
-| `NO_EVENT_API` | Bridge present but `event.listen` missing | `ENGINE` |
-| `BRIDGE_ERROR` | An invoke promise rejected (backend error) | `ENGINE` |
-| `PROBE_FAILED` | Unexpected failure while probing | `ENGINE` |
+## 8. Upstream references
 
-## 11. Tests pinning this contract
-
-- `tests/adapter.test.ts` — redaction, `safeJson`, `parseVersion`,
-  `parseHelpCommands`, `parseEventLine` (JSON, raw, `warning` → `warn`),
-  `normalizeStatus`, `extractFacts` against a realistic doctor fixture, and
-  the exact `CONNECT_HOSTS` list.
-- `tests/format.test.ts` — pure formatting helpers.
-- Rust-side tests (backend owner): allowlist mapping, discovery with fake
-  paths, timeout/kill, output caps, event start/stop without process leaks.
-- Windows manual QA: `docs/windows-checklist.md`.
-
-Parser regression coverage includes two-letter help commands and semantic
-version build metadata. Keep these expectations pinned in
-`tests/adapter.test.ts` when changing the parser.
+- [Engine capability map and evidence](./engine-capability-map.md)
+- [v0.5.2 CLI and TUI](https://github.com/lymvista/DeskDive/blob/v0.5.2/docs/cli-and-tui.md)
+- [v0.5.2 host IPC protocol](https://github.com/lymvista/DeskDive/blob/v0.5.2/docs/host-protocol.md)
+- [v0.5.2 event schema](https://github.com/lymvista/DeskDive/blob/v0.5.2/docs/session-events.md)
+- [v0.5.2 Windows IPC](https://github.com/lymvista/DeskDive/blob/v0.5.2/docs/windows.md)
+- [Upstream IPC wire types](https://github.com/lymvista/DeskDive/blob/v0.5.2/src/daemon/ipc.rs)
+- [Upstream IPC server dispatch](https://github.com/lymvista/DeskDive/blob/v0.5.2/src/daemon/server.rs)
+- [Upstream current status types](https://github.com/lymvista/DeskDive/blob/v0.5.2/src/daemon/lifecycle.rs)

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Icon, type IconName } from "../icons";
 import { useApp } from "../state/AppState";
 import type { CheckState } from "../engine/types";
@@ -101,14 +101,38 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 
 export function ConfirmDialog() {
   const { confirm, closeConfirm } = useApp();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!confirm) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Focus the safe action first; destructive confirms must not be one
+    // accidental Enter away.
+    cancelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); closeConfirm(); return; }
+      if (event.key !== "Tab") return;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])");
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      previous?.focus();
+    };
+  }, [confirm, closeConfirm]);
   if (!confirm) return null;
   return (
     <div className="scrim" onClick={closeConfirm}>
-      <div className="dialog" role="alertdialog" aria-modal="true" aria-label={confirm.title} onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="dialog" role="alertdialog" aria-modal="true" aria-label={confirm.title} onClick={(e) => e.stopPropagation()}>
         <h2 className="dialog-title">{confirm.title}</h2>
         <p className="dialog-body">{confirm.body}</p>
         <div className="btn-row btn-row-end">
-          <button className="btn" onClick={closeConfirm}>{confirm.cancelLabel}</button>
+          <button ref={cancelRef} className="btn" onClick={closeConfirm}>{confirm.cancelLabel}</button>
           <button className="btn btn-primary" onClick={() => { closeConfirm(); void confirm.onConfirm(); }}>{confirm.confirmLabel}</button>
         </div>
       </div>

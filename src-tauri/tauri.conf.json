@@ -21,7 +21,7 @@
         "alwaysOnTop": true,
         "decorations": false,
         "focus": false,
-        "height": 180,
+        "height": 56,
         "label": "bar",
         "resizable": false,
         "shadow": false,
@@ -30,7 +30,7 @@
         "transparent": true,
         "url": "index.html#/bar",
         "visible": false,
-        "width": 560
+        "width": 420
       }
     ],
     "withGlobalTauri": true

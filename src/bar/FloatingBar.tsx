@@ -1,214 +1,425 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
-import { useApp, type BarMode } from "../state/AppState";
+import { useApp } from "../state/AppState";
 import { cx } from "../components/ui";
+import { redact, readEngineTaskStatus, runEngineTask, stopEngineTask } from "../engine/adapter";
+import type { EngineTaskOutcome, EngineTaskStateEvent, EngineTaskStatus } from "../engine/types";
 
-export type BarState = "ready" | "listening" | "thinking" | "acting" | "waiting" | "done" | "error";
+type BarState = "ready" | "listening" | "submitting" | "working" | "paused" | "done" | "error";
+type TauriApi = {
+  core?: { invoke?: <T>(name: string, args?: Record<string, unknown>) => Promise<T> };
+  event?: { listen?: <T>(name: string, handler: (event: { payload: T }) => void) => Promise<() => void> };
+};
 
-interface Step { label: string; state: "done" | "current" | "pending" | "error"; }
+type BarMonitorInfo = {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  primary: boolean;
+  selected: boolean;
+};
 
-/**
- * Floating bar (#/bar — loaded by its own always-on-top Tauri window, and
- * demo-able in the browser). The IPC contract exposes no task command yet, so
- * submitting never pretends an action ran: disconnected → error step;
- * connected → waiting step explaining the missing task channel.
- */
-export default function FloatingBar({ embedded = false }: { embedded?: boolean }) {
-  const { t, prefs, setPrefs, connected, bridge } = useApp();
-  const idle: BarState = connected ? "ready" : "waiting";
-  const [state, setState] = useState<BarState>(idle);
-  const [collapsed, setCollapsed] = useState(false);
-  const [text, setText] = useState("");
-  const [steps, setSteps] = useState<Step[]>([]);
-  const [note, setNote] = useState("");
+function outcomeState(outcome: EngineTaskOutcome): BarState {
+  if (outcome === "completed") return "done";
+  if (outcome === "failed") return "error";
+  if (outcome === "cancelled" || outcome === "stopped" || outcome === "planned" || outcome === "applied_unverified") return "paused";
+  return "error";
+}
+
+function outcomeMessage(outcome: EngineTaskOutcome, t: (en: string, fa: string) => string): string {
+  switch (outcome) {
+    case "completed": return t("The Engine verified that the task completed.", "موتور تکمیل موفق کار را تأیید کرد.");
+    case "planned": return t("The Engine returned a plan. No completed action is claimed.", "موتور برنامه‌ای ارائه کرد؛ اجرای کار تأیید نشده است.");
+    case "applied_unverified": return t("The Engine applied a change but could not verify the result.", "موتور تغییری اعمال کرد اما نتیجه را تأیید نکرد.");
+    case "cancelled": return t("The Engine cancelled the task.", "موتور کار را لغو کرد.");
+    case "failed": return t("The Engine reported a task failure.", "موتور ناموفق بودن کار را گزارش کرد.");
+    case "stopped": return t("The Engine stopped the task.", "موتور کار را متوقف کرد.");
+  }
+}
+
+export default function FloatingBar() {
+  const { t, prefs, bridge, connected } = useApp();
+  const [compact, setCompact] = useState(true);
+  const [state, setState] = useState<BarState>(connected ? "ready" : "error");
+  const [busy, setBusy] = useState(false);
+  const [requestText, setRequestText] = useState("");
+  const [resultText, setResultText] = useState("");
+  const [sessionId, setSessionId] = useState("");
   const [muted, setMuted] = useState(false);
+  // Unknown until the Engine reports otherwise; never imply idle.
+  const [recordingIndicator, setRecordingIndicator] = useState<boolean | null>(null);
+  const [monitors, setMonitors] = useState<BarMonitorInfo[]>([]);
+  const [selectedMonitorId, setSelectedMonitorId] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const timers = useRef<number[]>([]);
   const recognition = useRef<{ stop: () => void } | null>(null);
+  const busyRef = useRef(false);
+  const taskGenerationRef = useRef(0);
 
-  const mode: BarMode = prefs.barMode;
-  const running = state === "thinking" || state === "acting" || state === "listening";
-
-  useEffect(() => {
-    setState((s) => (s === "ready" || s === "waiting" ? idle : s));
-  }, [idle]);
-
-  useEffect(() => {
-    type TauriEvents = {
-      event?: {
-        listen?: <T>(name: string, handler: (event: { payload: T }) => void) => Promise<() => void>;
-      };
-    };
-    const api = (window as unknown as { __TAURI__?: TauriEvents }).__TAURI__?.event;
-    if (!api?.listen) return;
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void api.listen<{ muted: boolean }>("bar-mute", ({ payload }) => {
-      setMuted(payload.muted);
-      if (payload.muted) {
-        recognition.current?.stop();
-        recognition.current = null;
-        setState((current) => current === "listening" ? idle : current);
-        setNote(t("Microphone muted from the system tray.", "میکروفون از سینی سیستم بی‌صدا شد."));
-      }
-    }).then((stopListening) => {
-      if (active) unlisten = stopListening;
-      else stopListening();
-    }).catch(() => undefined);
-    return () => { active = false; unlisten?.(); };
-  }, [idle, t]);
-
-  const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
-  useEffect(() => clearTimers, []);
-
-  const stop = () => {
-    clearTimers();
-    recognition.current?.stop(); recognition.current = null;
-    setState(idle); setSteps([]); setNote("");
+  const setBusyState = (next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
   };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { if (running) stop(); else setCollapsed(true); }
+    document.documentElement.classList.add("deskdive-notch-window");
+    return () => document.documentElement.classList.remove("deskdive-notch-window");
+  }, []);
+
+  useEffect(() => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    if (!api?.core?.invoke) return;
+    let active = true;
+    api.core.invoke<BarMonitorInfo[]>("bar_list_monitors")
+      .then((items) => {
+        if (!active) return;
+        setMonitors(items);
+        const selected = items.find((item) => item.selected) ?? items.find((item) => item.primary) ?? items[0];
+        if (selected) setSelectedMonitorId(selected.id);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const changeMonitor = async (monitorId: string) => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    if (!api?.core?.invoke || !monitorId || monitorId === selectedMonitorId) return;
+    const previous = selectedMonitorId;
+    setSelectedMonitorId(monitorId);
+    try {
+      await api.core.invoke<void>("bar_set_monitor", { monitorId });
+      setMonitors((items) => items.map((item) => ({ ...item, selected: item.id === monitorId })));
+    } catch (error) {
+      setSelectedMonitorId(previous);
+      setResultText(error instanceof Error ? error.message : t("Could not move the Notch to that display.", "انتقال نوار به آن نمایشگر ممکن نشد."));
+    }
+  };
+
+  useEffect(() => {
+    setState((old) => old === "ready" || old === "error" ? (connected ? "ready" : "error") : old);
+  }, [connected]);
+
+  useEffect(() => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    if (!api?.event?.listen) return;
+    let mounted = true;
+    const unlisteners: Array<() => void> = [];
+    Promise.all([
+      api.event.listen<{ muted: boolean }>("bar-mute", ({ payload }) => {
+        setMuted(payload.muted);
+        if (payload.muted) {
+          recognition.current?.stop();
+          recognition.current = null;
+          setState((old) => old === "listening" ? (connected ? "ready" : "error") : old);
+          setResultText(t("Microphone muted from the system tray.", "میکروفون از سینی سیستم بی‌صدا شد."));
+        }
+      }),
+      api.event.listen<EngineTaskStateEvent>("engine-task-state", ({ payload }) => {
+        const generation = payload.generation ?? 0;
+        if (generation < taskGenerationRef.current) return;
+        taskGenerationRef.current = generation;
+        if (payload.state === "submitting" || payload.state === "running") {
+          setBusyState(true);
+          setCompact(false);
+          setState("submitting");
+          setResultText(t("Request submitted to the Engine; waiting for its status.", "درخواست به موتور ارسال شد؛ منتظر وضعیت واقعی آن هستیم."));
+        }
+        if (payload.state === "stop_requested") {
+          setBusyState(true);
+          setResultText(t("Stop requested. Waiting for the Engine to confirm the final state.", "درخواست توقف ارسال شد؛ منتظر تأیید وضعیت نهایی موتور هستیم."));
+        }
+        if (payload.outcome) {
+          setBusyState(false);
+          setState(outcomeState(payload.outcome));
+          setResultText(outcomeMessage(payload.outcome, t));
+        } else if (payload.state === "error" || payload.state === "failed") {
+          setBusyState(false);
+          setState("error");
+          setResultText(t("The Engine task failed. Check the message below.", "اجرای کار ناموفق بود. پیام خطا را بررسی کنید."));
+        }
+      }),
+      api.event.listen<{ active: boolean | null }>("engine-recording-state", ({ payload }) => {
+        setRecordingIndicator(payload.active);
+      }),
+    ]).then((stops) => {
+      if (mounted) unlisteners.push(...stops);
+      else stops.forEach((stop) => stop());
+    }).catch(() => undefined);
+    return () => {
+      mounted = false;
+      unlisteners.forEach((stop) => stop());
+    };
+  }, [connected, t]);
+
+  useEffect(() => {
+    if (!busy || !bridge) return;
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const status: EngineTaskStatus = await readEngineTaskStatus();
+        if (disposed) return;
+        setSessionId(status.sessionId);
+        if (status.state === "running" || status.state === "reviewing" || status.state === "editing") {
+          setState("working");
+          setResultText(status.state === "reviewing"
+            ? t("The Engine is handling its own review or confirmation. Respond to the Engine HUD if it asks.", "موتور در حال بررسی یا تأیید عملیات است. اگر HUD موتور درخواست داد، همان‌جا پاسخ دهید.")
+            : t("The Engine reports an active session.", "موتور فعال بودن نشست را گزارش می‌کند."));
+        } else if (status.state === "paused") {
+          setState("paused");
+          setResultText(status.pauseCause
+            ? t("Engine paused: ", "موتور مکث کرده است: ") + status.pauseCause
+            : t("Engine session is paused. Follow the Engine HUD instructions.", "نشست موتور مکث کرده است. دستورهای HUD موتور را دنبال کنید."));
+        }
+      } catch {
+        // Keep the last known state; the command result or next poll reports the error.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 1200);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [busy, bridge, t]);
+
+  useEffect(() => {
+    if (!compact) inputRef.current?.focus();
+  }, [compact]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        recognition.current?.stop();
+        recognition.current = null;
+        setCompact(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running]);
+  }, []);
 
-  useEffect(() => { if (!collapsed) inputRef.current?.focus(); }, [collapsed]);
-
-  const submit = () => {
-    const request = text.trim();
-    if (!request || running) return;
-    setState("thinking");
-    setSteps([{ label: request, state: "current" }]);
-    setNote("");
-    timers.current.push(window.setTimeout(() => {
-      if (!bridge || !connected) {
-        setState("error");
-        setSteps([{ label: request, state: "error" }]);
-        setNote(t(
-          "Engine not connected — nothing was done. Open the installed DeskDive Desktop app and check the engine first.",
-          "موتور وصل نیست — هیچ کاری انجام نشد. برنامهٔ نصب‌شدهٔ دسک‌دایو را باز کنید و اول موتور را بررسی کنید."));
-      } else {
-        setState("waiting");
-        setSteps([{ label: request, state: "current" }]);
-        setNote(t(
-          "Engine is connected, but this build's IPC contract has no task command yet, so the request was not sent.",
-          "موتور وصل است، اما قرارداد IPC این نسخه هنوز فرمان کار ندارد؛ درخواست ارسال نشد."));
-      }
-    }, 650));
+  const submit = async () => {
+    const prompt = requestText.trim();
+    if (!prompt || busyRef.current) return;
+    if (!bridge || !connected) {
+      setState("error");
+      setResultText(t("The DeskDive Engine is not connected. Nothing was sent.", "موتور DeskDive متصل نیست؛ چیزی ارسال نشد."));
+      setCompact(false);
+      return;
+    }
+    recognition.current?.stop();
+    recognition.current = null;
+    setBusyState(true);
+    setState("submitting");
+    setCompact(false);
+    setResultText(t("Sending the request to DeskDive Engine…", "درخواست در حال ارسال به موتور DeskDive است…"));
+    try {
+      const result = await runEngineTask(prompt, prefs.enginePath);
+      setSessionId(result.sessionId);
+      setBusyState(false);
+      setState(outcomeState(result.outcome));
+      const safeOutput = result.text ? redact(result.text).slice(0, 4000) : "";
+      setResultText(safeOutput || outcomeMessage(result.outcome, t));
+      setRequestText("");
+    } catch (error) {
+      setBusyState(false);
+      setState("error");
+      setResultText(redact(error instanceof Error ? error.message : String(error)).slice(0, 1400));
+    }
   };
 
-  const toggleMic = () => {
-    if (muted) {
-      setNote(t("Microphone is muted from the system tray. Unmute it there to use voice input.",
-        "میکروفون از سینی سیستم بی‌صدا شده است. برای استفاده، از همان‌جا صدایش را وصل کنید."));
-      return;
-    }
-    if (state === "listening") { stop(); return; }
-    const Ctor = (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
-      .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
-    if (!Ctor) {
+  const stop = async () => {
+    if (!busyRef.current) return;
+    // Stop-pending is not Engine-confirmed pause; keep the working state
+    // until the Engine reports its final outcome.
+    setResultText(t("Sending Stop to the Engine…", "درخواست توقف به موتور ارسال می‌شود…"));
+    try {
+      await stopEngineTask();
+      setResultText(t("The Engine accepted the Stop request. Waiting for its final status.", "موتور درخواست توقف را پذیرفت؛ منتظر وضعیت نهایی هستیم."));
+    } catch (error) {
       setState("error");
-      setSteps([]);
-      setNote(t("Speech recognition is not available in this window. Type instead.",
-        "تشخیص گفتار در این پنجره در دسترس نیست. بنویسید."));
+      setResultText(redact(error instanceof Error ? error.message : String(error)).slice(0, 1400));
+    }
+  };
+
+  const dictate = () => {
+    if (muted) {
+      setResultText(t("Microphone is muted from the system tray.", "میکروفون از سینی سیستم بی‌صدا شده است."));
       return;
     }
-    const rec = new (Ctor as new () => {
+    if (state === "listening") {
+      recognition.current?.stop();
+      recognition.current = null;
+      setState(connected ? "ready" : "error");
+      return;
+    }
+    const root = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+    const Constructor = root.SpeechRecognition ?? root.webkitSpeechRecognition;
+    if (!Constructor) {
+      setResultText(t("Browser dictation is unavailable in this WebView. Type your request.", "دیکتهٔ مرورگر در این WebView موجود نیست؛ درخواست را تایپ کنید."));
+      return;
+    }
+    const speech = new (Constructor as new () => {
       lang: string; interimResults: boolean;
-      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onstart: (() => void) | null;
       onend: (() => void) | null; onerror: (() => void) | null;
       start: () => void; stop: () => void;
     })();
-    rec.lang = prefs.lang === "fa" ? "fa-IR" : "en-US";
-    rec.interimResults = true;
-    rec.onresult = (e) => {
-      const transcript = Array.from(e.results).map((r) => r[0]?.transcript ?? "").join("");
-      setText(transcript);
+    speech.lang = prefs.lang === "fa" ? "fa-IR" : "en-US";
+    speech.interimResults = true;
+    speech.onresult = (event) => {
+      setRequestText(Array.from(event.results).map((part) => part[0]?.transcript ?? "").join(""));
     };
-    rec.onend = () => { recognition.current = null; setState((s) => (s === "listening" ? idle : s)); };
-    rec.onerror = () => { recognition.current = null; setState("error"); setNote(t("Microphone was not available.", "میکروفون در دسترس نبود.")); };
-    recognition.current = rec;
-    setState("listening"); setNote("");
-    rec.start();
+    speech.onend = () => {
+      recognition.current = null;
+      setState(connected ? "ready" : "error");
+    };
+    speech.onerror = () => {
+      recognition.current = null;
+      setState("error");
+      setResultText(t("Browser speech recognition failed. Type the request instead.", "تشخیص گفتار مرورگر ناموفق بود؛ درخواست را تایپ کنید."));
+    };
+    speech.onstart = () => {
+      setState("listening");
+      setResultText(t("Browser dictation is active. The browser speech service may process audio; text reaches the Engine only after Send.",
+        "دیکتهٔ مرورگر فعال است؛ سرویس گفتار مرورگر ممکن است صدا را پردازش کند؛ متن فقط پس از ارسال به موتور می‌رسد."));
+    };
+    recognition.current = speech;
+    setCompact(false);
+    setResultText(t("Starting browser dictation…", "در حال شروع دیکتهٔ مرورگر…"));
+    try {
+      speech.start();
+    } catch {
+      recognition.current = null;
+      setState("error");
+      setResultText(t("Browser speech recognition could not start. Type the request instead.", "تشخیص گفتار مرورگر شروع نشد؛ درخواست را تایپ کنید."));
+    }
   };
 
-  const stateLabel: Record<BarState, string> = {
-    ready: t("Ready", "آماده"), listening: t("Listening…", "گوش می‌دهم…"),
-    thinking: t("Thinking…", "فکر می‌کنم…"), acting: t("Working…", "در حال انجام…"),
-    waiting: t("Waiting for you", "منتظر شما"), done: t("Done", "تمام شد"), error: t("Needs attention", "نیاز به بررسی"),
+  const labels: Record<BarState, string> = {
+    ready: t("Engine ready", "موتور آماده"),
+    listening: t("Dictating", "در حال دیکته"),
+    submitting: t("Submitting", "در حال ارسال"),
+    working: t("Working", "در حال اجرا"),
+    paused: t("Paused / waiting", "مکث / انتظار"),
+    done: t("Completed", "تکمیل شد"),
+    error: t("Needs attention", "نیازمند بررسی"),
   };
 
-  if (collapsed) {
+  type BarSizeMode = "idle" | "expanded" | "working" | "listening" | "paused" | "success" | "error";
+  const invokeBarResize = (mode: BarSizeMode) => {
+    const api = (window as unknown as { __TAURI__?: TauriApi }).__TAURI__;
+    void api?.core?.invoke?.("bar_resize", { mode }).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    const mode: BarSizeMode = compact ? "idle"
+      : state === "listening" ? "listening"
+      : busy || state === "submitting" || state === "working" ? "working"
+      : state === "paused" ? "paused"
+      : state === "done" ? "success"
+      : state === "error" ? "error"
+      : "expanded";
+    invokeBarResize(mode);
+  }, [compact, busy, state]);
+
+  if (compact) {
     return (
-      <div className={cx("bar-stage", embedded && "is-embedded")}>
-        <button className={`bar-orb-only orb-${state}`} aria-label={t("Open DeskDive bar", "باز کردن نوار دسک‌دایو")}
-          title={stateLabel[state]} onClick={() => setCollapsed(false)} />
+      <div className="notch-stage">
+        <button className={cx("notch-compact", "is-" + state)} onClick={() => setCompact(false)}
+          aria-label={t("Open DeskDive Notch", "باز کردن نوار DeskDive")}>
+          <span className="notch-logo"><Icon name="command" size={17} /></span>
+          <strong className="notch-brand">DeskDive</strong>
+          <span className="notch-divider" />
+          <span className={cx("notch-status-dot", "is-" + state)} />
+          <span className="notch-status">{labels[state]}</span>
+          {recordingIndicator !== false && (
+            <span
+              className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
+              role="status"
+              title={recordingIndicator === true
+                ? t("Engine recording is active", "ضبط موتور فعال است")
+                : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
+            ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
+          )}
+          <Icon name="chevronDown" size={15} />
+        </button>
       </div>
     );
   }
 
   return (
-    <div className={cx("bar-stage", embedded && "is-embedded")}>
-      {(steps.length > 0 || note) && (
-        <div className="bar-card" role="status">
-          <div className="bar-card-head">
-            <span className={`orb orb-${state}`} aria-hidden="true" />
-            <strong>{stateLabel[state]}</strong>
-            <span className="bar-card-spacer" />
-            <button className="icon-btn" aria-label={t("Dismiss", "بستن")} onClick={stop}><Icon name="x" size={14} /></button>
+    <div className="notch-stage">
+      <section className={cx("notch-expanded", "is-" + state, busy && "is-working")} aria-label={t("DeskDive command bar", "نوار فرمان DeskDive")}>
+        <header className="notch-header">
+          <div className="notch-brand-group">
+            <span className="notch-logo"><Icon name="command" size={17} /></span>
+            <strong className="notch-brand">DeskDive</strong>
+            <span className={cx("notch-status-dot", "is-" + state)} />
+            <span className="notch-status">{labels[state]}</span>
+            {recordingIndicator !== false && (
+              <span
+                className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
+                role="status"
+                title={recordingIndicator === true
+                  ? t("Engine recording is active", "ضبط موتور فعال است")
+                  : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
+              ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
+            )}
           </div>
-          <ul className="bar-steps">
-            {steps.map((step, i) => (
-              <li key={i} className={`bar-step is-${step.state}`}>
-                <span aria-hidden="true">{step.state === "done" ? "✓" : step.state === "error" ? "!" : step.state === "current" ? "●" : "○"}</span>
-                <span dir="auto">{step.label}</span>
-              </li>
-            ))}
-          </ul>
-          {note && <p className="bar-note">{note}</p>}
+          <div className="notch-header-actions">
+            {monitors.length > 1 && (
+              <label className="notch-monitor-control">
+                <span>{t("Display", "نمایشگر")}</span>
+                <select value={selectedMonitorId} onChange={(event) => void changeMonitor(event.target.value)}
+                  aria-label={t("Choose Dynamic Notch display", "انتخاب نمایشگر نوار هوشمند")}>
+                  {monitors.map((monitor) => (
+                    <option key={monitor.id} value={monitor.id}>
+                      {monitor.label}{monitor.primary ? ` · ${t("Primary", "اصلی")}` : ""} · {monitor.width}×{monitor.height}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {sessionId && <code className="notch-session" title={t("Engine session ID", "شناسه نشست موتور")}>{sessionId.slice(0, 10)}</code>}
+            <button className="notch-icon-btn" onClick={() => setCompact(true)}
+              aria-label={t("Collapse Notch", "جمع‌کردن نوار")}>
+              <Icon name="chevronDown" size={16} className="is-rotated" />
+            </button>
+          </div>
+        </header>
+        {resultText && <p className="notch-result" role="status" aria-live="polite" dir="auto">{resultText}</p>}
+        <div className="notch-input-row">
+          <input ref={inputRef} className="notch-input" value={requestText} dir="auto"
+            placeholder={state === "listening" ? t("Listening…", "گوش می‌دهم…") : t("What should DeskDive do?", "از DeskDive چه کاری می‌خواهید؟")}
+            aria-label={t("Task request", "درخواست کار")} disabled={busy}
+            onChange={(event) => setRequestText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void submit();
+              }
+            }} />
+          <button className={cx("notch-action-btn", state === "listening" && "is-active")}
+            disabled={muted || busy} onClick={dictate}
+            aria-label={t("Browser dictation", "دیکته با مرورگر")} title={t("Browser dictation", "دیکته با مرورگر")}>
+            <Icon name="mic" size={17} />
+          </button>
+          {busy ? (
+            <button className="notch-stop-btn" onClick={() => void stop()} aria-label={t("Stop Engine task", "توقف کار موتور")}>
+              <Icon name="stop" size={13} /><span>{t("Stop", "توقف")}</span>
+            </button>
+          ) : (
+            <button className="notch-send-btn" disabled={!requestText.trim()} onClick={() => void submit()}
+              aria-label={t("Send task to Engine", "ارسال کار به موتور")}>
+              <Icon name="send" size={17} />
+            </button>
+          )}
         </div>
-      )}
-      <div className="bar" role="search">
-        <span className={`orb orb-${state}`} title={stateLabel[state]} aria-label={stateLabel[state]} role="img" />
-        <input ref={inputRef} className="bar-input" value={text} dir="auto"
-          placeholder={state === "listening" ? t("Listening…", "گوش می‌دهم…") : t("Say or type…", "بگو یا بنویس…")}
-          aria-label={t("Ask DeskDive", "از دسک‌دایو بخواه")}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
-        <button className={cx("bar-chip", mode === "show" && "is-show")}
-          aria-label={t("Toggle mode", "تغییر حالت")}
-          title={mode === "do" ? t("Do it for me", "خودت انجام بده") : t("Show me first", "اول نشانم بده")}
-          onClick={() => setPrefs({ barMode: mode === "do" ? "show" : "do" })}>
-          {mode === "do" ? t("Do", "انجام بده") : t("Show me", "نشانم بده")}
-        </button>
-        <button className={cx("bar-btn", state === "listening" && "is-listening")}
-          aria-label={muted ? t("Microphone muted", "میکروفون بی‌صدا") : state === "listening" ? t("Stop listening", "توقف گوش‌دادن") : t("Voice input", "ورودی صوتی")}
-          aria-pressed={state === "listening"}
-          disabled={muted}
-          onClick={toggleMic}>
-          <Icon name="mic" size={17} />
-        </button>
-        {running ? (
-          <button className="bar-btn bar-btn-stop" aria-label={t("Stop", "توقف")} onClick={stop}>
-            <Icon name="stop" size={15} />
-          </button>
-        ) : (
-          <button className="bar-btn bar-btn-send" aria-label={t("Send", "ارسال")} onClick={submit} disabled={!text.trim()}>
-            <Icon name="send" size={16} />
-          </button>
-        )}
-      </div>
-      {!embedded && (
-        <p className="bar-hint">
-          {connected
-            ? t("Engine connected · Esc collapses to the orb", "موتور وصل است · Esc نوار را به گوی جمع می‌کند")
-            : t("Engine not connected — the bar cannot act from the browser · Esc collapses", "موتور وصل نیست — نوار از مرورگر نمی‌تواند کاری انجام دهد · Esc جمع می‌کند")}
-        </p>
-      )}
+        {!bridge && <p className="notch-footnote">{t("Open the installed Desktop app to connect to the Engine.", "برای اتصال به موتور، برنامهٔ نصب‌شدهٔ دسکتاپ را باز کنید.")}</p>}
+      </section>
     </div>
   );
 }
