@@ -126,7 +126,6 @@ const EVENT_BATCH_TIMEOUT: Duration = Duration::from_secs(8);
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(850);
 const MAX_EVENT_LINE: usize = 256 * 1024;
 const MAX_BATCH_EVENTS: usize = 4096;
-const MAX_STDOUT_BYTES: usize = 1024 * 1024;
 const LINE_TRUNCATION_MARKER: &str = " [line truncated]";
 
 pub type EmitFn = Arc<dyn Fn(EngineEventPayload) + Send + Sync>;
@@ -186,6 +185,7 @@ impl EventManager {
                 let mut instance_id: Option<String> = None;
                 let mut bootstrapped = false;
                 let mut emitted = 0usize;
+                let mut consecutive_empty = 0usize;
                 let mut terminal_error: Option<String> = None;
 
                 // Load the last committed cursor for same-process restarts.
@@ -221,10 +221,11 @@ impl EventManager {
                         break;
                     }
 
-                    if result.stdout.len() > MAX_STDOUT_BYTES {
-                        terminal_error = Some("DeskDive event batch exceeded the 1 MiB output limit.".into());
-                        break;
-                    }
+                    // A truncated batch is paged, not terminal: complete
+                    // lines below are processed, the partial tail line is
+                    // dropped by JSON validation handling, and the next poll
+                    // continues from the committed cursor.
+                    let truncated_batch = result.stdout.contains(super::runner::TRUNCATION_MARKER);
 
                     let mut batch_count = 0usize;
                     let mut malformed = None;
@@ -256,13 +257,20 @@ impl EventManager {
                         };
                         let next_instance = event.instance_id.clone();
                         if instance_id.as_deref().is_some_and(|known| known != next_instance.as_str()) {
+                            // Daemon restarted: this batch was fetched with
+                            // the old instance's cursor and may start mid-
+                            // stream. Discard it and re-bootstrap from 0 on
+                            // the next poll instead of validating stale data.
                             cursor = 0;
+                            instance_id = Some(next_instance.clone());
+                            bootstrapped = false;
                             if let Ok(mut inner) = manager.inner.lock() {
                                 if inner.generation == generation {
                                     inner.cursor = 0;
                                     inner.instance_id = Some(next_instance.clone());
                                 }
                             }
+                            break;
                         } else if instance_id.is_none() {
                             if let Ok(mut inner) = manager.inner.lock() {
                                 if inner.generation == generation {
@@ -281,7 +289,8 @@ impl EventManager {
                             break;
                         }
                         if batch_count >= MAX_BATCH_EVENTS {
-                            malformed = Some("DeskDive event batch exceeded the 4096-event processing limit.".to_string());
+                            // Page: stop this batch and continue from the
+                            // committed cursor on the next poll.
                             break;
                         }
 
@@ -302,8 +311,35 @@ impl EventManager {
                     }
 
                     if let Some(error) = malformed {
+                        // A partial tail line in a truncated batch is
+                        // expected; the cursor only advanced over complete
+                        // validated lines, so paging continues safely.
+                        if truncated_batch && batch_count > 0 {
+                            consecutive_empty = 0;
+                            continue;
+                        }
                         terminal_error = Some(error);
                         break;
+                    }
+                    if batch_count > 0 {
+                        consecutive_empty = 0;
+                    } else if bootstrapped || instance_id.is_some() {
+                        consecutive_empty = consecutive_empty.saturating_add(1);
+                        // Long silence before any event: collection is most
+                        // likely disabled ([session_events] default off) or
+                        // the buffer is empty. Surface that instead of
+                        // claiming a live stream forever. Once events have
+                        // flowed, empty batches are normal idle.
+                        if emitted == 0 && consecutive_empty >= 30 {
+                            terminal_error = Some("DeskDive returned no session events. Event collection may be disabled in [session_events], or the buffer is empty.".into());
+                            break;
+                        }
+                    } else {
+                        consecutive_empty = consecutive_empty.saturating_add(1);
+                        if consecutive_empty >= 30 {
+                            terminal_error = Some("DeskDive returned no session events. Event collection may be disabled in [session_events], or the buffer is empty.".into());
+                            break;
+                        }
                     }
                     if stop.load(Ordering::Acquire) || !manager.is_current(generation) {
                         break;

@@ -165,8 +165,8 @@ when it differs.
 - [ ] `Esc` hides the bar.
 - [ ] Bar collapses to the state orb when idle; orb/tray color matches state
       (ready / listening / working / waiting-for-confirm / error).
-- [ ] Tray menu has exactly: show bar, mute, open main window, quit — and
-      each works.
+- [ ] Tray menu items each work; note that tray mute is a Desktop-local
+      preference and does not prove Engine mute state.
 - [ ] With multiple displays, choose each display from the Notch selector;
       it remains centered on the selected display after resize and restart.
 - [ ] Compact and expanded Notch both show a red **REC** indicator while the
@@ -185,9 +185,12 @@ when it differs.
       models). Save a **redacted** copy of the doctor JSON for the parser
       tests — this verifies the schema assumption.
 - [ ] Self-check from Diagnostics runs and shows the engine's real result.
-- [ ] A safe task in **"show me"** mode changes nothing on the desktop.
-- [ ] A high-impact task in **"do it"** mode pauses at the engine's Confirm
-      (HUD) and does nothing until approved; rejecting it does nothing.
+- [ ] A safe task with Engine execution mode set to a non-applying mode
+      changes nothing on the desktop. (There is no Desktop-local Show/Do
+      mode; execution mode is Engine-owned.)
+- [ ] A high-impact task pauses at the engine's Confirm (HUD) and does
+      nothing until approved; rejecting it does nothing. Physical takeover
+      may require local resume in the Engine HUD; Desktop cannot clear it.
 - [ ] Target ring is shown on the real desktop before a click.
 - [ ] **Stop** button during a task stops it; held keys are released.
 - [ ] Physical takeover: moving the mouse/typing during a task pauses
@@ -256,3 +259,34 @@ Notes:                      (anything surprising: focus, SmartScreen,
 
 Screenshots of the floating bar and each section in Persian + English, light +
 dark, are the fastest way to catch layout regressions — attach them if you can.
+
+### Added 2026-12-29 (hardening pass; run only after issues are declared done)
+
+> Owner instruction: do not build an installer until the issues are
+> finished. This checklist is for that later QA run, not an instruction to
+> build now.
+
+- [ ] Host connect: outcome wording matches reality for first connect
+      (registered), repeat connect (entry already existed, kept as-is), and
+      disconnect of a customized entry (may remain; UI must not claim removed).
+      After app restart, no registration badge is shown as current status.
+- [ ] Double submit: submit a task from the main window and the Notch at the
+      same time; exactly one runs, the other gets a clear busy error.
+- [ ] Stop mid-task: Notch does not show paused before the Engine
+      acknowledges; final state comes from the Engine outcome.
+- [ ] Events with `[session_events]` disabled: stream reports disabled/empty
+      instead of claiming live forever. Restart the daemon mid-stream: stream
+      re-bootstraps without duplicates or a dead cursor. Generate >4096
+      events: stream pages instead of dying.
+- [ ] Recording status unavailable at app start: Notch shows REC? (unknown),
+      never idle, until the Engine reports a known state.
+- [ ] Memory list and runtime settings with daemon stopped: panels report
+      daemon not running and do **not** start it; explicit Daemon Start works.
+- [ ] Credential overwrite of an existing name requires confirmation.
+- [ ] History/Usage: changing day range clears previous range data; usage
+      with unknown pricing is never presented as a complete total.
+- [ ] Safety tab shows no local presets; changing Engine runtime settings
+      (mode/pacing/HUD/mute) reflects Engine acknowledgement only.
+- [ ] Keyboard: Ctrl+K / Ctrl+, / Ctrl+R do nothing in the Notch window or
+      while a dialog/palette is open; confirm dialog traps Tab and Escape
+      cancels.

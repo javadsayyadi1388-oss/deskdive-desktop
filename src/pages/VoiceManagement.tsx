@@ -36,6 +36,7 @@ export function VoiceManagement() {
     try {
       const result: ManagementResult = await manageEngineVoice({ action: "list" }, prefs.enginePath);
       const data = asRecord(result.data) as MicrophoneList;
+      if (!Array.isArray(data.microphones)) throw new Error("Engine microphone response did not contain the documented device list.");
       const next = Array.isArray(data.microphones)
         ? data.microphones.filter((item): item is MicrophoneInfo =>
             Boolean(item && typeof item.id === "string" && typeof item.name === "string"))
@@ -65,7 +66,11 @@ export function VoiceManagement() {
         action: "test",
         device: selected || null,
       }, prefs.enginePath);
-      setReport(asRecord(result.data) as MicrophoneTest);
+      const reportData = asRecord(result.data) as MicrophoneTest;
+      if (!reportData.status || !["no_packets", "stalled", "silent", "active"].includes(reportData.status)) {
+        throw new Error("Engine microphone test did not return a documented status.");
+      }
+      setReport(reportData);
       pushToast("success", t("Microphone test completed", "آزمون میکروفون انجام شد"),
         t("DeskDive Engine returned a local audio diagnostic. No recording was saved or uploaded.",
           "موتور DeskDive گزارش صوتی محلی را برگرداند؛ هیچ ضبطی ذخیره یا آپلود نشد."));

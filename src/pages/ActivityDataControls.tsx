@@ -120,6 +120,7 @@ export function ActivityDataControls() {
   const [historyFilter, setHistoryFilter] = useState("");
   const [historyPage, setHistoryPage] = useState(0);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [loadedDays, setLoadedDays] = useState<{ history?: number; usage?: number }>({});
 
   const filteredHistory = history === null ? [] : filterHistoryRecords(history, historyFilter);
   const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / HISTORY_PAGE_SIZE));
@@ -142,6 +143,7 @@ export function ActivityDataControls() {
       setError("");
     } catch (reason) {
       setRecordingActive(null);
+      setRecording(null);
       if (!quiet) setError(redact(reason instanceof Error ? reason.message : String(reason)).slice(0, 600));
     }
   };
@@ -165,6 +167,7 @@ export function ActivityDataControls() {
           .filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item)))
           .map((item) => recordOf(item)) as HistoryRecord[];
         setHistory(records);
+        setLoadedDays((prev) => ({ ...prev, history: days }));
         setHistoryPage(0);
       } else {
         const summary = recordOf(data);
@@ -172,6 +175,7 @@ export function ActivityDataControls() {
           throw new Error("Engine usage response did not contain the documented summary fields.");
         }
         setUsage(summary as UsageSummary);
+        setLoadedDays((prev) => ({ ...prev, usage: days }));
       }
     } catch (reason) {
       setError(redact(reason instanceof Error ? reason.message : String(reason)).slice(0, 600));
@@ -240,7 +244,7 @@ export function ActivityDataControls() {
       {tab !== "recording" ? (
         <div className="activity-data-query">
           <label>{t("Range", "بازه")}
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <select value={days} onChange={(e) => { setDays(Number(e.target.value)); setHistory(null); setUsage(null); }}>
               <option value={7}>{t("Last 7 days", "۷ روز گذشته")}</option>
               <option value={30}>{t("Last 30 days", "۳۰ روز گذشته")}</option>
               <option value={90}>{t("Last 90 days", "۹۰ روز گذشته")}</option>
@@ -251,6 +255,7 @@ export function ActivityDataControls() {
           <button className="btn btn-small btn-primary" disabled={loading} onClick={() => void loadQuery(tab)}>
             <Icon name="refresh" size={14}/>{loading ? t("Loading…", "در حال دریافت…") : t("Load", "دریافت")}
           </button>
+          {loadedDays[tab] != null && <small>{t(`Loaded range: last ${loadedDays[tab]} days (client-side paging over the bounded Engine response)`, `بازهٔ دریافت‌شده: ${loadedDays[tab]} روز گذشته (صفحه‌بندی محلی روی پاسخ محدود موتور)`)}</small>}
         </div>
       ) : (
         <div className="recording-actions">
@@ -303,7 +308,7 @@ export function ActivityDataControls() {
                     <span className="activity-history-state">{stateLabel(record.state, t)}</span>
                     <span className="activity-history-summary">
                       <strong>{formatTimestamp(record.timestamp_ms)}</strong>
-                      <small dir="ltr">{record.session_id ? record.session_id.slice(0, 8) : "—"} · {t("Turn", "نوبت")} {record.turn_id ?? "—"}</small>
+                      <small dir="ltr">{record.session_id ? redact(record.session_id).slice(0, 8) : "—"} · {t("Turn", "نوبت")} {record.turn_id ?? "—"}</small>
                     </span>
                     <span className="activity-history-duration">{formatDuration(record.elapsed_ms)}</span>
                     <span className="activity-history-steps">{record.steps?.length ?? 0} {t("steps", "گام")}</span>
@@ -311,14 +316,14 @@ export function ActivityDataControls() {
                   <div className="activity-history-detail">
                     <div className="activity-history-meta">
                       <span>{t("Generation", "نسل")}: <code>{record.generation_id ?? "—"}</code></span>
-                      <span>{t("Session", "نشست")}: <code dir="ltr">{record.session_id || "—"}</code></span>
+                      <span>{t("Session", "نشست")}: <code dir="ltr">{record.session_id ? redact(record.session_id) : "—"}</code></span>
                     </div>
                     {record.steps?.length ? (
                       <ol>
-                        {record.steps.map((step, stepIndex) => (
+                        {record.steps.slice(0, 100).map((step, stepIndex) => (
                           <li key={stepIndex}>
-                            <strong>{String(step.action ?? "unknown").replaceAll("_", " ")}</strong>
-                            <span>{String(step.disposition ?? "—").replaceAll("_", " ")}</span>
+                            <strong>{redact(String(step.action ?? "unknown")).replaceAll("_", " ")}</strong>
+                            <span>{redact(String(step.disposition ?? "—")).replaceAll("_", " ")}</span>
                             <small>{formatDuration(step.offset_ms)} · {step.confirmed ? t("confirmed", "تأییدشده") : t("not confirmed", "تأییدنشده")} {step.dry_run ? "· dry-run" : ""}</small>
                           </li>
                         ))}
@@ -368,17 +373,17 @@ export function ActivityDataControls() {
               </div>
               <div className="activity-usage-cost">
                 <div><small>{t("KNOWN COST", "هزینهٔ شناخته‌شده")}</small><strong>{formatUsd(usage.known_micro_usd)}</strong></div>
-                <p>{usage.has_unknown_pricing
-                  ? t("Some routes have unknown pricing; this is not the complete total cost.", "قیمت برخی مسیرها نامشخص است؛ این عدد هزینهٔ کل قطعی نیست.")
-                  : t("All returned records have known pricing.", "قیمت همهٔ رکوردهای گزارش‌شده مشخص است.")}</p>
+                <p>{usage.has_unknown_pricing === false && typeof usage.known_micro_usd === "number"
+                  ? t("All returned records have known pricing.", "قیمت همهٔ رکوردهای گزارش‌شده مشخص است.")
+                  : t("Pricing is partly unknown or unreported; the known cost is not the complete total.", "قیمت بخشی نامشخص یا گزارش‌نشده است؛ هزینهٔ شناخته‌شده هزینهٔ کل قطعی نیست.")}</p>
               </div>
               <div className="activity-usage-routes">
                 <h3>{t("Usage by provider and role", "مصرف بر اساس ارائه‌دهنده و نقش")}</h3>
                 {usage.by_route?.length ? usage.by_route.map((route, index) => (
                   <div className="activity-usage-route" key={`${route.role}-${route.provider}-${route.model}-${index}`}>
-                    <div><strong>{route.provider || "—"}</strong><small>{route.role || "—"} · {route.model || "—"}</small></div>
+                    <div><strong>{route.provider ? redact(route.provider) : "—"}</strong><small>{route.role ? redact(route.role) : "—"} · {route.model ? redact(route.model) : "—"}</small></div>
                     <span>{formatTokens(route.input_tokens)} / {formatTokens(route.output_tokens)} <small>{t("in / out", "ورودی / خروجی")}</small></span>
-                    <strong>{route.has_unknown_pricing ? `${formatUsd(route.known_micro_usd)} + ?` : formatUsd(route.known_micro_usd)}</strong>
+                    <strong>{route.has_unknown_pricing === false && typeof route.known_micro_usd === "number" ? formatUsd(route.known_micro_usd) : `${formatUsd(route.known_micro_usd)} + ?`}</strong>
                   </div>
                 )) : <p className="activity-data-empty">{t("No provider route breakdown was returned.", "تفکیکی برای مسیرهای ارائه‌دهنده برنگشت.")}</p>}
               </div>

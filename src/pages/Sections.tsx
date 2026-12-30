@@ -47,7 +47,7 @@ function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
 
 /* ---------------------------------- Home ---------------------------------- */
 export function Home() {
-  const { t, connected, probe, history, navigate, setOnboardingOpen, prefs, pushToast } = useApp();
+  const { t, connected, probe, probing, history, navigate, setOnboardingOpen, prefs, pushToast } = useApp();
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [stopPending, setStopPending] = useState(false);
@@ -245,12 +245,15 @@ export function Home() {
               <span className="workspace-eyebrow">{t("ENGINE", "موتور")}</span>
               <Icon name="models" size={17}/>
             </div>
-            <strong>{connected ? t("Connected", "متصل") : t("Not connected", "متصل نیست")}</strong>
-            <p>{connected
-              ? t("The pinned local Engine is available.", "موتور محلیِ نسخهٔ پین‌شده در دسترس است.")
-              : t("Complete setup to connect the local Engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کنید.")}</p>
+            <strong>{probing && !probe ? t("Checking Engine…", "در حال بررسی موتور…")
+              : connected ? t("Engine found", "موتور پیدا شد") : t("Not connected", "متصل نیست")}</strong>
+            <p>{probing && !probe
+              ? t("Probing the local Engine; no state is assumed yet.", "در حال بررسی موتور محلی؛ هنوز وضعیتی فرض نشده است.")
+              : connected
+                ? t("The pinned local Engine answered. Daemon/session state is reported separately by the Engine.", "موتور محلیِ پین‌شده پاسخ داد؛ وضعیت Daemon و نشست را خود موتور جداگانه گزارش می‌کند.")
+                : (probe?.message ?? t("Complete setup to connect the local Engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کنید."))}</p>
             {probe?.version && <code dir="ltr">{probe.version}</code>}
-            {!connected && <button className="btn btn-small" onClick={() => setOnboardingOpen(true)}>{t("Setup engine", "راه‌اندازی موتور")}</button>}
+            {!connected && !probing && <button className="btn btn-small" onClick={() => setOnboardingOpen(true)}>{t("Setup engine", "راه‌اندازی موتور")}</button>}
           </section>
 
           <section className="workspace-context-card">
@@ -391,7 +394,7 @@ function PointerStudio() {
           end={<Switch label={t("Target ring", "حلقهٔ هدف")} checked={pointer.ring}
             onChange={(v) => setPrefs({ pointer: { ...pointer, ring: v } })} />} />
       </div>
-      <p className="hint">{t("Saved locally. The engine draws the real ring on your desktop; this page only previews the style.",
+      <p className="hint">{t("Desktop-local preview only. These values are not sent to the Engine and do not change its real pointer ring.",
         "محلی ذخیره می‌شود. حلقهٔ واقعی روی دسکتاپ را موتور می‌کشد؛ این صفحه فقط سبک را پیش‌نمایش می‌دهد.")}</p>
     </div>
   );
@@ -611,8 +614,14 @@ function SessionControls() {
       setStatus(next);
       setStatusError("");
     } catch (error) {
-      setStatus(null);
-      if (!quiet) setStatusError(redact(error instanceof Error ? error.message : String(error)).slice(0, 360));
+      // A transient poll failure must not erase the last Engine-reported
+      // state; mark it stale instead of inventing "unavailable".
+      if (!quiet) {
+        setStatus(null);
+        setStatusError(redact(error instanceof Error ? error.message : String(error)).slice(0, 360));
+      } else {
+        setStatusError(t("Status refresh failed; showing the last Engine-reported state.", "تازه‌سازی وضعیت ناموفق بود؛ آخرین وضعیت گزارش‌شدهٔ موتور نمایش داده می‌شود."));
+      }
     }
   };
 
@@ -900,6 +909,8 @@ export function Connect() {
         <div>
           {!connected && <p className="note">{t("Engine not connected — connecting a host needs the installed desktop app with a working engine.",
             "موتور وصل نیست — اتصال میزبان به برنامهٔ دسکتاپ نصب‌شده با موتور سالم نیاز دارد.")}</p>}
+          <p className="note">{t("Registration status is unknown: Engine v0.5.2 has no host-status read API, so Desktop cannot verify current registration after a restart. Badges below show only the last operation run from this window. MCP tool discovery is likewise unavailable — Desktop never spawns a general MCP session that could create a new Owner.",
+            "وضعیت ثبت نامشخص است: موتور v0.5.2 API خواندن وضعیت میزبان ندارد، پس Desktop نمی‌تواند ثبت فعلی را بعد از راه‌اندازی دوباره تأیید کند. نشان‌های زیر فقط آخرین عملیات همین پنجره‌اند. کشف ابزار MCP هم در دسترس نیست — Desktop هرگز نشست عمومی MCP که بتواند Owner تازه بسازد اجرا نمی‌کند.")}</p>
           <div className="list">
             {CONNECT_HOSTS.map((host) => {
               const last = history.find((r) => r.kind === `connect:${host}` || r.kind === `disconnect:${host}`);
@@ -909,13 +920,13 @@ export function Connect() {
                   detail={<span className="mono" dir="ltr">deskdive connect / disconnect {host}</span>}
                   end={<>
                     {last && <Badge tone={last.ok ? "success" : "error"}>{last.ok
-                      ? lastWasDisconnect ? t("Last action: disconnected", "آخرین عملیات: قطع اتصال") : t("Last action: connected", "آخرین عملیات: اتصال")
-                      : t("Last action failed", "آخرین عملیات ناموفق")}</Badge>}
-                    <button className="btn btn-small" disabled={!connected || busy === host} onClick={() => askConnect(host)}>
-                      {busy === host ? t("Connecting…", "در حال انجام…") : t("Connect", "وصل کن")}
+                      ? lastWasDisconnect ? t("Last action: disconnect", "آخرین عملیات: قطع اتصال") : t("Last action: connect", "آخرین عملیات: اتصال")
+                      : t("Last action failed", "آخرین عملیات ناموفق")} · {formatDateTime(last.at)}</Badge>}
+                    <button className="btn btn-small" disabled={!connected || busy !== null} onClick={() => askConnect(host)}>
+                      {busy === host ? t("Working…", "در حال انجام…") : t("Connect", "وصل کن")}
                     </button>
-                    <button className="btn btn-small btn-ghost" disabled={!connected || busy === host} onClick={() => askDisconnect(host)}>
-                      {busy === host ? t("Working…", "در حال انجام…") : t("Disconnect", "قطع اتصال")}
+                    <button className="btn btn-small btn-ghost" disabled={!connected || busy !== null} onClick={() => askDisconnect(host)}>
+                      {t("Disconnect", "قطع اتصال")}
                     </button>
                   </>} />
               );
@@ -973,14 +984,8 @@ export function System() {
     };
     const text = JSON.stringify(bundle, null, 2);
     downloadText(`deskdive-diagnostics-${safeFileStamp()}.json`, text, "application/json;charset=utf-8");
-    pushToast("success", t("Redacted diagnostics exported", "عیب‌یابی پاک‌سازی‌شده بیرون داده شد"), bytes(text.length));
+    pushToast("success", t("Redacted diagnostics exported", "عیب‌یابی پاک‌سازی‌شده بیرون داده شد"), bytes(new TextEncoder().encode(text).length));
   };
-
-  const safetyOptions = [
-    { id: "careful" as const, en: "Careful", fa: "محتاط", descEn: "Confirm before most actions.", descFa: "قبل از بیشتر کارها تأیید بگیر." },
-    { id: "balanced" as const, en: "Balanced", fa: "متعادل", descEn: "Confirm risky actions only.", descFa: "فقط کارهای پرخطر را تأیید بگیر." },
-    { id: "faster" as const, en: "Faster", fa: "سریع‌تر", descEn: "Fewer prompts. The engine HUD still guards high-impact actions.", descFa: "پرسش کمتر. HUD موتور هنوز کارهای پراثر را نگه می‌دارد." },
-  ];
 
   return (
     <section className="page">
@@ -995,23 +1000,22 @@ export function System() {
       {tab === "safety" && (
         <div>
           <div className="list">
-            {safetyOptions.map((option) => (
-              <Row key={option.id} icon="safety" title={t(option.en, option.fa)} detail={t(option.descEn, option.descFa)}
-                end={<button className={cx("btn btn-small", prefs.safety === option.id && "btn-primary")}
-                  aria-pressed={prefs.safety === option.id} onClick={() => setPrefs({ safety: option.id })}>
-                  {prefs.safety === option.id ? t("Active", "فعال") : t("Use", "استفاده")}</button>} />
-            ))}
+            <Row icon="safety" title={t("Engine policy is authoritative", "سیاست موتور مرجع است")}
+              detail={t("Review policy, app allow/deny lists and approval rules live in the Engine config (v1) and require an Engine restart to change. Desktop does not offer local safety presets that pretend to change them.",
+                "سیاست بازبینی، فهرست مجاز/ممنوع برنامه‌ها و قواعد تأیید در پیکربندی موتور (v1) هستند و تغییرشان نیازمند راه‌اندازی دوبارهٔ موتور است. Desktop پیش‌تنظیم محلیِ ایمنی که وانمود کند آن‌ها را تغییر می‌دهد ارائه نمی‌کند.")}
+              end={<button className="btn btn-small" onClick={() => setTab("settings")}>{t("Engine runtime settings", "تنظیمات اجرایی موتور")}</button>} />
+            <Row icon="shieldCheck" title={t("Live Engine controls", "کنترل‌های زندهٔ موتور")}
+              detail={t("Execution mode (standard, step confirmation, dry run, guided), pacing, HUD and mute are read from and written to the Engine under System → Settings. Attached clients may only tighten execution mode.",
+                "حالت اجرا (استاندارد، تأیید مرحله‌ای، اجرای آزمایشی، راهنمایی‌شده)، سرعت اقدام، HUD و بی‌صدا از موتور خوانده و در سیستم ← تنظیمات روی موتور نوشته می‌شوند. مشتری متصل فقط می‌تواند حالت اجرا را سخت‌گیرانه‌تر کند.")} />
           </div>
-          <p className="hint">{t("Stored locally as your preference. High-impact confirmation always stays in the engine's own HUD — this window has no bypass.",
-            "به‌عنوان ترجیح شما محلی ذخیره می‌شود. تأیید کار پراثر همیشه در HUD خود موتور می‌ماند — این پنجره راه دورزدن ندارد.")}</p>
           <h2 className="section-title">{t("Boundaries", "مرزها")}</h2>
           <div className="list">
             <Row icon="lock" title={t("No shell, allowlisted commands only", "بدون shell، فقط فرمان‌های مجاز")}
-              detail={<span className="mono" dir="ltr">--version · --help · doctor --json [--auth] · self-check · events --jsonl · connect &lt;host&gt;</span>} />
+              detail={<span className="mono" dir="ltr">--version · --help · doctor --json [--auth] · self-check · events --jsonl · connect/disconnect &lt;host&gt; · provider/credential/activity/voice/record (typed)</span>} />
             <Row icon="eye" title={t("Physical takeover wins", "توقف فیزیکی برنده است")}
-              detail={t("Your keyboard and mouse pause automation; the engine releases held keys.", "صفحه‌کلید و موش شما خودکارسازی را متوقف می‌کند؛ موتور کلیدهای نگه‌داشته را رها می‌کند.")} />
-            <Row icon="shieldCheck" title={t("Secrets are redacted", "رازها پاک‌سازی می‌شوند")}
-              detail={t("Tokens and keys are stripped from output before display or export.", "توکن‌ها و کلیدها قبل از نمایش یا صدور از خروجی حذف می‌شوند.")} />
+              detail={t("Your keyboard and mouse pause automation; the engine releases held keys. Local resume may be required — Desktop cannot clear that gate.", "صفحه‌کلید و موش شما خودکارسازی را متوقف می‌کند؛ موتور کلیدهای نگه‌داشته را رها می‌کند. ممکن است ادامهٔ محلی لازم باشد — Desktop نمی‌تواند آن مانع را بردارد.")} />
+            <Row icon="shieldCheck" title={t("Secrets are redacted before display", "رازها قبل از نمایش پاک‌سازی می‌شوند")}
+              detail={t("Known token/key shapes are stripped from output before display or export; still review exports before sharing.", "شکل‌های شناخته‌شدهٔ توکن و کلید قبل از نمایش یا صدور حذف می‌شوند؛ با این حال قبل از اشتراک، خروجی را بررسی کنید.")} />
           </div>
         </div>
       )}
@@ -1076,12 +1080,6 @@ export function System() {
               <button className="btn btn-small btn-primary" onClick={() => { setPrefs({ enginePath: pathDraft.trim() }); void refreshEngine(); }}>
                 {t("Save & check", "ذخیره و بررسی")}
               </button>
-            </>} />
-          <Row icon="sparkle" title={t("Floating bar mode", "حالت نوار شناور")}
-            detail={t("“Show me” points first; “Do” acts after confirmation rules.", "«نشانم بده» اول نشان می‌دهد؛ «انجام بده» طبق قواعد تأیید عمل می‌کند.")}
-            end={<>
-              <button className={cx("btn btn-small", prefs.barMode === "show" && "btn-primary")} onClick={() => setPrefs({ barMode: "show" })}>{t("Show me", "نشانم بده")}</button>
-              <button className={cx("btn btn-small", prefs.barMode === "do" && "btn-primary")} onClick={() => setPrefs({ barMode: "do" })}>{t("Do", "انجام بده")}</button>
             </>} />
           <Row icon="info" title={t("First-run guide", "راهنمای راه‌اندازی اول")}
             detail={t("Reopen the six-step setup.", "راه‌اندازی شش‌قدمی را دوباره باز کنید.")}

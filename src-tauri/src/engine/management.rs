@@ -56,7 +56,8 @@ pub struct CredentialRequest {
 }
 
 fn valid_local_name(value: &str, field: &str) -> Result<(), String> {
-    if !(1..=48).contains(&value.len())
+    if value.starts_with('-')
+        || !(1..=48).contains(&value.len())
         || !value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
         })
@@ -69,7 +70,10 @@ fn valid_local_name(value: &str, field: &str) -> Result<(), String> {
 }
 
 fn safe_text(value: &str, field: &str, max: usize) -> Result<(), String> {
-    if value.trim().is_empty()
+    // Values reach argv as separate arguments; a leading hyphen could be
+    // parsed as an Engine flag instead of a value.
+    if value.trim_start().starts_with('-')
+        || value.trim().is_empty()
         || value.len() > max
         || value.chars().any(|ch| ch.is_control())
     {
@@ -84,32 +88,24 @@ fn is_sensitive_management_key(key: &str) -> bool {
         .filter(|ch| ch.is_ascii_alphanumeric())
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    matches!(
-        normalized.as_str(),
-        "apikey"
-            | "apikeyvalue"
-            | "accesstoken"
-            | "refreshtoken"
-            | "token"
-            | "bearertoken"
-            | "password"
-            | "passwd"
-            | "secret"
-            | "secretkey"
-            | "secretvalue"
-            | "clientsecret"
-            | "authorization"
-            | "authheader"
-            | "authorizationheader"
-            | "privatekey"
-            | "credentialvalue"
-    )
+    if matches!(normalized.as_str(), "credentialname" | "apikeyenv") {
+        return false;
+    }
+    [
+        "apikey", "accesstoken", "refreshtoken", "authtoken", "sessiontoken",
+        "token", "password", "passwd", "secret", "authorization", "authheader",
+        "privatekey", "accesskey", "credential", "cookie",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle))
 }
 
 fn has_sensitive_url_query(value: &str) -> bool {
-    let Some((_, query)) = value.split_once('?') else { return false; };
-    let query = query.split('#').next().unwrap_or(query);
-    query.split('&').any(|pair| {
+    let params = value
+        .split(['?', '#'])
+        .skip(1)
+        .flat_map(|part| part.split(['&', ';']));
+    params.into_iter().any(|pair| {
         let key = pair.split('=').next().unwrap_or(pair);
         is_sensitive_management_key(key)
     })
@@ -171,7 +167,21 @@ fn redact_url_query(value: &str) -> String {
         .collect::<Vec<_>>()
         .join("&");
     match fragment {
-        Some(fragment) => format!("{base}?{sanitized}#{fragment}"),
+        Some(fragment) => {
+            let sanitized_fragment = fragment
+                .split(['&', ';'])
+                .map(|pair| {
+                    let key = pair.split('=').next().unwrap_or(pair);
+                    if is_sensitive_management_key(key) {
+                        format!("{key}=[REDACTED]")
+                    } else {
+                        pair.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("&");
+            format!("{base}?{sanitized}#{sanitized_fragment}")
+        }
         None => format!("{base}?{sanitized}"),
     }
 }
@@ -213,7 +223,17 @@ fn parse_result(action: &str, result: super::types::EngineRunResult) -> Result<M
         return Err(format!("DeskDive {action} failed (exit code {}). Review Engine diagnostics for details.",
             result.code.map(|code| code.to_string()).unwrap_or_else(|| "unavailable".into())));
     }
+    if result.stdout.contains(super::runner::TRUNCATION_MARKER) {
+        return Err(format!(
+            "DeskDive {action} response exceeded the 1 MiB output limit and was truncated; narrow the request and retry."
+        ));
+    }
     let mut data = serde_json::from_str::<Value>(&result.stdout).ok();
+    if data.is_none() {
+        return Err(format!(
+            "DeskDive {action} returned an unreadable response; the result is unknown, not a success."
+        ));
+    }
     if let Some(value) = data.as_mut() { sanitize_management_value(value); }
     let output = data.as_ref().map(Value::to_string).unwrap_or_else(|| "Engine operation completed.".into());
     Ok(ManagementResult {
@@ -480,6 +500,24 @@ mod tests {
             thinking: None,
         };
         assert!(validate_provider_fields(&fields).is_err());
+    }
+
+    #[test]
+    fn leading_hyphen_values_are_rejected_before_argv() {
+        assert!(valid_local_name("--force", "name").is_err());
+        assert!(valid_local_name("-x", "name").is_err());
+        assert!(safe_text("--help", "model", 128).is_err());
+        assert!(safe_text("model-name", "model", 128).is_ok());
+    }
+
+    #[test]
+    fn sensitive_keys_cover_common_variants_but_keep_names() {
+        for key in ["x-api-key", "auth_token", "access_key", "session_token", "credentials", "cookie"] {
+            assert!(is_sensitive_management_key(key), "{key}");
+        }
+        assert!(!is_sensitive_management_key("credential_name"));
+        assert!(!is_sensitive_management_key("api_key_env"));
+        assert!(has_sensitive_url_query("https://example.com/cb#access_token=abc"));
     }
 
     #[test]

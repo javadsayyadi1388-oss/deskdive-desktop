@@ -44,7 +44,7 @@ export const ENGINE_DOCS = "https://github.com/lymvista/DeskDive/tree/main/docs"
 export const ENGINE_RELEASES = "https://github.com/lymvista/DeskDive/releases";
 export const AUDIT_COMMIT = "14618ab32119b60b5bb238c6bb4e2f7264d063ee";
 export const AUDIT_RELEASE = "v0.5.2";
-export const GUI_VERSION = "0.1.0";
+export const GUI_VERSION = "0.0.3";
 
 export const CONNECT_HOSTS = [
   "claude-code",
@@ -100,12 +100,16 @@ export class EngineError extends Error {
 // Redaction used before diagnostics export, log copying and error display.
 // ---------------------------------------------------------------------------
 const REDACTIONS: Array<[RegExp, string]> = [
-  [/(authorization\s*[:=]\s*bearer\s+)[^\s"']+/gi, "$1[redacted]"],
+  [/(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s"']+/gi, "$1[redacted]"],
   [/\b(sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{12,})\b/g, "[redacted]"],
-  [/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1[redacted]"],
-  [/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)["']?\s*[:=]\s*)["'][^"']*["']/gi, '$1"[redacted]"'],
+  [/\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|SESSION)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, "$1[redacted]"],
+  [/(["']?(?:x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|access[_-]?key|authorization|cookie|password|secret|credentials?)["']?\s*[:=]\s*)["'][^"']*["']/gi, '$1"[redacted]"'],
+  [/([?&#;](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|key|sig|signature|credential)=)[^&#;\s"']+/gi, "$1[redacted]"],
   [/(\bhttps?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[redacted]@"],
 ];
+
+const SENSITIVE_KEY = /token|secret|password|passwd|api[_-]?key|credential|private[_-]?key|access[_-]?key|authorization|cookie|session[_-]?id/i;
+const SENSITIVE_KEY_ALLOWLIST = /^(credential_name|api_key_env|credentialName|apiKeyEnv)$/;
 
 export function redact(text: string): string {
   let output = text ?? "";
@@ -120,7 +124,7 @@ export function redactValue(value: Json, depth = 0): Json {
   if (value && typeof value === "object") {
     const out: { [key: string]: Json } = {};
     for (const [key, child] of Object.entries(value)) {
-      if (/token|secret|password|passwd|api[_-]?key|credential/i.test(key)) {
+      if (SENSITIVE_KEY.test(key) && !SENSITIVE_KEY_ALLOWLIST.test(key)) {
         out[key] = "[redacted]";
       } else {
         out[key] = redactValue(child, depth + 1);
@@ -188,6 +192,8 @@ export function normalizeStatus(value: unknown): { state: CheckState; detail: st
   if (value === undefined || value === null) return { state: "unknown", detail: "not reported" };
   if (typeof value === "boolean") return { state: value ? "pass" : "fail", detail: value ? "yes" : "no" };
   if (typeof value === "string") {
+    if (/\b(not|no|never|non)[-_ ]?(ready|connected|available|enabled|running|healthy|ok|pass(?:ed)?)\b/i.test(value)
+      || /\bdisconnected\b/i.test(value)) return { state: "fail", detail: value };
     if (WARN_WORDS.test(value)) return { state: "warning", detail: value };
     if (FAIL_WORDS.test(value)) return { state: "fail", detail: value };
     if (OK_WORDS.test(value)) return { state: "pass", detail: value };
@@ -318,6 +324,30 @@ export function parseEventLine(line: string, index: number): EngineEvent | null 
   const sanitized = parsed === null ? null : redactValue(parsed);
   if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
     const obj = sanitized as Record<string, unknown>;
+    // Engine v0.5.2 Schema 1 envelope: stamp + session_id + single fact variant.
+    const stamp = obj.stamp && typeof obj.stamp === "object" && !Array.isArray(obj.stamp)
+      ? obj.stamp as Record<string, unknown> : null;
+    const fact = obj.fact && typeof obj.fact === "object" && !Array.isArray(obj.fact)
+      ? obj.fact as Record<string, unknown> : null;
+    if (stamp && fact && Object.keys(fact).length === 1) {
+      const [factKind, factPayload] = Object.entries(fact)[0];
+      const instanceId = typeof stamp.instance_id === "string" ? stamp.instance_id : "unknown-instance";
+      const sequence = typeof stamp.sequence === "string" ? stamp.sequence : String(index);
+      const isGap = factKind === "gap";
+      const gap = isGap && factPayload && typeof factPayload === "object" && !Array.isArray(factPayload)
+        ? factPayload as Record<string, unknown> : null;
+      return {
+        id: `${instanceId}:${sequence}`,
+        at: new Date().toISOString(),
+        category: "session",
+        level: isGap ? "warn" : "info",
+        title: isGap
+          ? `Event gap: sequences ${String(gap?.first_missing ?? "?")}–${String(gap?.last_missing ?? "?")} missing`
+          : factKind.replaceAll("_", " "),
+        detail: redact(shortText(factPayload, 240)),
+        raw: JSON.stringify(sanitized),
+      };
+    }
     const levelRaw = String(obj.level ?? obj.severity ?? "info").toLowerCase();
     const level: EngineEvent["level"] = ["trace", "debug", "info", "warn", "warning", "error"].includes(levelRaw)
       ? (levelRaw === "warning" ? "warn" : (levelRaw as EngineEvent["level"]))
@@ -597,6 +627,22 @@ export async function openDynamicNotch(): Promise<void> {
 }
 
 
+export type ConnectOutcome = "added" | "updated" | "already_connected" | "removed" | "already_disconnected" | "unknown";
+
+/** Engine v0.5.2 `--json connect/disconnect` returns a bare outcome string.
+ *  `already_connected` may keep a stale/customized entry and
+ *  `already_disconnected` may leave a customized entry in place, so neither
+ *  proves current registration state. */
+export function parseConnectOutcome(result: EngineRunResult): ConnectOutcome {
+  if (!result.ok) return "unknown";
+  try {
+    const parsed: unknown = JSON.parse(result.stdout.trim());
+    if (parsed === "added" || parsed === "updated" || parsed === "already_connected"
+      || parsed === "removed" || parsed === "already_disconnected") return parsed;
+  } catch { /* fall through */ }
+  return "unknown";
+}
+
 export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
   if (!CONNECT_HOSTS.includes(host)) {
     throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
@@ -631,22 +677,31 @@ export async function startEventStream(
     throw new EngineError(makeError("NO_EVENT_API", "The desktop bridge did not expose the event API.", "ENGINE"));
   }
   let counter = 0;
-  const unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
+  let unlisten: (() => void) | null = null;
+  let ended = false;
+  const release = () => { if (!ended) { ended = true; unlisten?.(); } };
+  unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
     const data = payload.payload;
     if (data.done) {
+      release();
       onEnd(data.error || "event stream closed");
       return;
     }
     const event = parseEventLine(data.line, counter++);
     if (event) onEvent(event, event.raw);
   });
-  await invoke("start_events", {});
+  try {
+    await invoke("start_events", {});
+  } catch (error) {
+    release();
+    throw error;
+  }
   return {
     stop: async () => {
       try {
         await invoke("stop_events", {});
       } finally {
-        unlisten();
+        release();
       }
     },
   };

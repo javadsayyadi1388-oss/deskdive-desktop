@@ -115,6 +115,7 @@ export interface EngineTaskStateEvent {
   state: EngineTaskUiState;
   outcome?: EngineTaskOutcome;
   durationMs?: number;
+  generation?: number;
 }
 
 export type EngineSessionState = "ready" | "listening" | "running" | "paused" | "editing" | "reviewing" | "terminated";

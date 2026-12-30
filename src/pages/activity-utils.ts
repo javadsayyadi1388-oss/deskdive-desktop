@@ -65,11 +65,12 @@ export function recordingStatusRecord(value: unknown): Record<string, unknown> {
 /** Null means the Engine did not report a state we can safely interpret. */
 export function reportedRecordingActive(value: unknown): RecordingActivityState {
   const status = recordingStatusRecord(value);
-  if (typeof status.active === "boolean") return status.active;
-  if (typeof status.recording === "boolean") return status.recording;
-
   const state = typeof status.state === "string" ? status.state.toLocaleLowerCase() : "";
-  if (["recording", "protected_paused", "stopping"].includes(state)) return true;
-  if (state === "idle") return false;
-  return null;
+  const fromState = ["recording", "protected_paused", "stopping"].includes(state) ? true
+    : state === "idle" ? false : null;
+  const fromBoolean = typeof status.active === "boolean" ? status.active
+    : typeof status.recording === "boolean" ? status.recording : null;
+  // Contradictory payloads are unknown, never idle.
+  if (fromState !== null && fromBoolean !== null && fromState !== fromBoolean) return null;
+  return fromState ?? fromBoolean;
 }

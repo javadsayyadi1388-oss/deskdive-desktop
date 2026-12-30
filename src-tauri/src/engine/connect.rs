@@ -22,9 +22,11 @@ pub fn is_allowed_host(host: &str) -> bool {
 }
 
 /// argv for a host, or `None` when the host is not allowlisted.
-pub fn argv_for_host(host: &str) -> Option<[&str; 2]> {
+pub fn argv_for_host(host: &str) -> Option<[&str; 3]> {
     if is_allowed_host(host) {
-        Some(["connect", host])
+        // --json returns the bare outcome string (added/updated/
+        // already_connected) instead of localized text.
+        Some(["--json", "connect", host])
     } else {
         None
     }
@@ -61,7 +63,7 @@ mod tests {
             "github-copilot",
         ] {
             assert!(is_allowed_host(host), "{host} must be allowed");
-            assert_eq!(argv_for_host(host), Some(["connect", host]));
+            assert_eq!(argv_for_host(host), Some(["--json", "connect", host]));
         }
         assert_eq!(ALLOWED_HOSTS.len(), 6);
     }
@@ -94,7 +96,7 @@ mod tests {
     #[test]
     fn disconnect_uses_the_same_closed_host_allowlist() {
         for host in ALLOWED_HOSTS {
-            assert_eq!(argv_for_disconnect(host), Some(["disconnect", host]));
+            assert_eq!(argv_for_disconnect(host), Some(["--json", "disconnect", host]));
         }
         for host in ["", "codex --force", "../cursor", "Claude-Code"] {
             assert_eq!(argv_for_disconnect(host), None);
@@ -112,9 +114,9 @@ mod tests {
 
 
 /// argv for a host disconnect, or None when the host is not allowlisted.
-pub fn argv_for_disconnect(host: &str) -> Option<[&str; 2]> {
+pub fn argv_for_disconnect(host: &str) -> Option<[&str; 3]> {
     if is_allowed_host(host) {
-        Some(["disconnect", host])
+        Some(["--json", "disconnect", host])
     } else {
         None
     }

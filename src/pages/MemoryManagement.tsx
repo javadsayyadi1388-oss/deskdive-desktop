@@ -41,7 +41,7 @@ export function MemoryManagement() {
       setSnapshot(null);
       return;
     }
-    void load("list", true);
+    void load("list");
   }, [bridge, connected, prefs.enginePath]);
 
   const addEntry = async () => {
@@ -95,7 +95,7 @@ export function MemoryManagement() {
           pushToast("error", t("Memory changed or could not be updated", "حافظه تغییر کرده یا به‌روزرسانی نشد"), message);
           // A revision conflict means another writer changed the profile. Refresh
           // the snapshot so the user can review the new entries before retrying.
-          if (/revision|changed|stale|alreadyexists/i.test(message)) void load("list", true);
+          void load("list", true);
         } finally {
           setLoading(false);
         }
@@ -163,12 +163,14 @@ export function MemoryManagement() {
       </div>
       {loading && !snapshot
         ? <p className="memory-manager-empty">{t("Loading Engine Memory…", "در حال دریافت حافظهٔ موتور…")}</p>
-        : snapshot?.entries.length
+        : !snapshot
+          ? <p className="memory-manager-empty">{t("Memory could not be loaded; this is not an empty profile. Use Reload to retry.", "حافظه دریافت نشد؛ این به معنای خالی‌بودن پروفایل نیست. برای تلاش دوباره بارگذاری مجدد را بزنید.")}</p>
+          : snapshot.entries.length
           ? <ol className="memory-manager-list">
               {snapshot.entries.map((value, index) => (
                 <li className="memory-manager-row" key={`${displayToken(snapshot.profile)}-${index}-${value.slice(0, 24)}`}>
                   <span className="memory-manager-index">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="memory-manager-entry">{value}</span>
+                  <span className="memory-manager-entry" dir="auto">{value}</span>
                   <button className="btn btn-small btn-danger" disabled={loading} onClick={() => forgetEntry(index)}
                     aria-label={t(`Forget memory entry ${index + 1}`, `فراموش‌کردن مورد ${index + 1}`)}>
                     <Icon name="trash" size={13}/>

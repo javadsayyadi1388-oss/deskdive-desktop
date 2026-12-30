@@ -56,6 +56,11 @@ pub(crate) mod gui {
         /// Last configuredPath from the frontend, for start_events.
         last_configured_path: Mutex<Option<String>>,
         selected_monitor_key: Mutex<Option<String>>,
+        /// Single-flight task slot: generation of the task submitted from
+        /// this Desktop process, if any. Prevents main window + Notch (or a
+        /// double submit) from running two PromptWithReport exchanges.
+        task_active: Mutex<Option<u64>>,
+        task_generation: Mutex<u64>,
     }
 
     impl Default for AppState {
@@ -65,6 +70,8 @@ pub(crate) mod gui {
                 events: Arc::new(EventManager::new()),
                 last_configured_path: Mutex::new(None),
                 selected_monitor_key: Mutex::new(None),
+                task_active: Mutex::new(None),
+                task_generation: Mutex::new(0),
             }
         }
     }
@@ -93,17 +100,29 @@ pub(crate) mod gui {
             .get("recording")
             .or_else(|| value.get("status"))
             .unwrap_or(value);
-        if let Some(active) = status.get("active").and_then(Value::as_bool) {
-            return Some(active);
-        }
-        if let Some(active) = status.get("recording").and_then(Value::as_bool) {
-            return Some(active);
-        }
-        match status.get("state").and_then(Value::as_str)? {
-            "recording" | "protected_paused" | "stopping" => Some(true),
-            "idle" => Some(false),
+        let from_state = match status.get("state").and_then(Value::as_str) {
+            Some("recording" | "protected_paused" | "stopping") => Some(true),
+            Some("idle") => Some(false),
             _ => None,
+        };
+        let from_boolean = status
+            .get("active")
+            .and_then(Value::as_bool)
+            .or_else(|| status.get("recording").and_then(Value::as_bool));
+        // Contradictory payloads are unknown, never idle.
+        if let (Some(state), Some(boolean)) = (from_state, from_boolean) {
+            if state != boolean {
+                return None;
+            }
         }
+        from_state.or(from_boolean)
+    }
+
+    /// Decide whether the recording monitor should emit. Unknown is emitted
+    /// on entry (including the very first report) so the Notch shows REC?
+    /// instead of implying idle.
+    fn recording_emit(last_emitted: Option<Option<bool>>, report: Option<bool>) -> bool {
+        last_emitted != Some(report)
     }
 
     /// Keep a native recording signal alive even when the main window is hidden.
@@ -112,7 +131,7 @@ pub(crate) mod gui {
         let _ = std::thread::Builder::new()
             .name("deskdive-recording-indicator".into())
             .spawn(move || {
-                let mut last_known_active: Option<bool> = None;
+                let mut last_emitted: Option<Option<bool>> = None;
                 loop {
                     let report = {
                         let state = app.state::<AppState>();
@@ -128,21 +147,12 @@ pub(crate) mod gui {
                         .and_then(|result| result.data.as_ref().and_then(reported_recording_active))
                     };
 
-                    if let Some(active) = report {
-                        last_known_active = Some(active);
+                    if recording_emit(last_emitted, report) {
+                        last_emitted = Some(report);
                         let _ = app.emit_to(
                             bar::BAR_LABEL,
                             "engine-recording-state",
-                            serde_json::json!({ "active": active }),
-                        );
-                    } else if last_known_active == Some(true) {
-                        // Do not falsely claim recording stopped when status becomes
-                        // unavailable; retain a visible "REC?" state in the Notch.
-                        last_known_active = None;
-                        let _ = app.emit_to(
-                            bar::BAR_LABEL,
-                            "engine-recording-state",
-                            serde_json::json!({ "active": null }),
+                            serde_json::json!({ "active": report }),
                         );
                     }
 
@@ -261,10 +271,31 @@ pub(crate) mod gui {
         state: &'static str,
         outcome: Option<CommandOutcome>,
         duration_ms: Option<u64>,
+        generation: u64,
     }
 
-    fn emit_task_state(app: &AppHandle, state: &'static str, outcome: Option<CommandOutcome>, duration_ms: Option<u64>) {
-        let _ = app.emit("engine-task-state", EngineTaskStateEvent { state, outcome, duration_ms });
+    fn emit_task_state(app: &AppHandle, state: &'static str, outcome: Option<CommandOutcome>, duration_ms: Option<u64>, generation: u64) {
+        let _ = app.emit("engine-task-state", EngineTaskStateEvent { state, outcome, duration_ms, generation });
+    }
+
+    /// Claim the single-flight task slot; `None` when a task is already
+    /// running from this Desktop process.
+    fn claim_task_slot(state: &AppState) -> Option<u64> {
+        let mut active = state.task_active.lock().unwrap();
+        if active.is_some() {
+            return None;
+        }
+        let mut generation = state.task_generation.lock().unwrap();
+        *generation = generation.wrapping_add(1);
+        *active = Some(*generation);
+        Some(*generation)
+    }
+
+    fn release_task_slot(state: &AppState, generation: u64) {
+        let mut active = state.task_active.lock().unwrap();
+        if *active == Some(generation) {
+            *active = None;
+        }
     }
 
     #[tauri::command]
@@ -324,7 +355,10 @@ pub(crate) mod gui {
         state: State<'_, AppState>,
     ) -> Result<TaskRunResult, String> {
         remember_configured(&state, &configured_path);
-        emit_task_state(&app, "submitting", None, None);
+        let Some(generation) = claim_task_slot(&state) else {
+            return Err("TASK_BUSY: a DeskDive task is already running from this Desktop app. Wait for it or stop it before submitting another.".into());
+        };
+        emit_task_state(&app, "submitting", None, None, generation);
         let result = ipc_v2::run_prompt(prompt, configured_path).await;
         match &result {
             Ok(task) => {
@@ -336,10 +370,11 @@ pub(crate) mod gui {
                     CommandOutcome::Failed => "failed",
                     CommandOutcome::Stopped => "stopped",
                 };
-                emit_task_state(&app, state, Some(task.outcome), Some(task.duration_ms));
+                emit_task_state(&app, state, Some(task.outcome), Some(task.duration_ms), generation);
             }
-            Err(_) => emit_task_state(&app, "error", None, None),
+            Err(_) => emit_task_state(&app, "error", None, None, generation),
         }
+        release_task_slot(&state, generation);
         result
     }
 
@@ -473,10 +508,11 @@ pub(crate) mod gui {
     }
 
     #[tauri::command]
-    pub async fn engine_task_stop(app: AppHandle) -> Result<(), String> {
+    pub async fn engine_task_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+        let generation = state.task_active.lock().unwrap().unwrap_or(0);
         let result = ipc_v2::stop().await;
         if result.is_ok() {
-            emit_task_state(&app, "stop_requested", None, None);
+            emit_task_state(&app, "stop_requested", None, None, generation);
         }
         result
     }
@@ -510,7 +546,7 @@ pub(crate) mod gui {
 
     #[cfg(test)]
     mod recording_monitor_tests {
-        use super::reported_recording_active;
+        use super::{claim_task_slot, recording_emit, release_task_slot, reported_recording_active, AppState};
         use serde_json::json;
 
         #[test]
@@ -521,6 +557,38 @@ pub(crate) mod gui {
                     Some(true)
                 );
             }
+        }
+
+        #[test]
+        fn contradictory_recording_payload_is_unknown() {
+            assert_eq!(
+                reported_recording_active(&json!({ "recording": { "active": false, "state": "recording" } })),
+                None
+            );
+            assert_eq!(
+                reported_recording_active(&json!({ "recording": { "active": true, "state": "idle" } })),
+                None
+            );
+        }
+
+        #[test]
+        fn recording_monitor_emits_unknown_on_entry() {
+            assert!(recording_emit(None, None));
+            assert!(!recording_emit(Some(None), None));
+            assert!(recording_emit(Some(Some(false)), None));
+            assert!(recording_emit(Some(None), Some(false)));
+        }
+
+        #[test]
+        fn task_slot_is_single_flight_with_generations() {
+            let state = AppState::default();
+            let first = claim_task_slot(&state).expect("first claim");
+            assert!(claim_task_slot(&state).is_none());
+            release_task_slot(&state, first + 99);
+            assert!(claim_task_slot(&state).is_none(), "stale release must not free the slot");
+            release_task_slot(&state, first);
+            let second = claim_task_slot(&state).expect("second claim");
+            assert!(second > first);
         }
 
         #[test]

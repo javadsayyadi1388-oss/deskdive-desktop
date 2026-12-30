@@ -10,7 +10,7 @@ import { useApp } from "./state/AppState";
 const PAGES = { home: Home, live: Live, models: ModelsVoice, activity: Activity, connect: Connect, system: System };
 
 export default function App() {
-  const { route, onboardingOpen, refreshEngine, navigate } = useApp();
+  const { route, onboardingOpen, refreshEngine, navigate, confirm } = useApp();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
@@ -19,18 +19,21 @@ export default function App() {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const editing = Boolean(target?.isContentEditable || target?.closest("input, textarea, select, [role='textbox']"));
       const mod = event.ctrlKey || event.metaKey;
-      // Do not steal browser/editor shortcuts while the user is typing.
-      if (route !== "bar" && !editing && mod && !event.repeat && event.key.toLowerCase() === "k") {
+      const modalOpen = onboardingOpen || confirm !== null || commandPaletteOpen;
+      // The Notch window must never navigate away from #/bar, modals own the
+      // keyboard, and editor/browser shortcuts stay untouched while typing.
+      if (route === "bar" || modalOpen || event.isComposing || event.altKey) return;
+      if (!editing && mod && !event.shiftKey && !event.repeat && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setCommandPaletteOpen(true);
       }
-      if (!editing && mod && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
-      if (!editing && mod && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
-      if (event.key === "Escape") setInspectorOpen(false);
+      if (!editing && mod && !event.shiftKey && event.key === ",") { event.preventDefault(); navigate("system", "settings"); }
+      if (!editing && mod && !event.shiftKey && event.key.toLowerCase() === "r") { event.preventDefault(); void refreshEngine(); }
+      if (event.key === "Escape" && !editing) setInspectorOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, refreshEngine, route]);
+  }, [navigate, refreshEngine, route, onboardingOpen, confirm, commandPaletteOpen]);
 
   // The Dynamic Notch is a separate Tauri webview window at #/bar.
   if (route === "bar") {

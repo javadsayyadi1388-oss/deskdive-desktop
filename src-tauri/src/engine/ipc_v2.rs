@@ -633,6 +633,18 @@ async fn read_status() -> Result<CurrentStatus, String> {
     Ok(status)
 }
 
+/// Attach-only status read for passive paths (page-load reads). Never
+/// starts a daemon/Owner as a side effect of merely viewing a panel.
+async fn require_daemon() -> Result<CurrentStatus, String> {
+    read_status().await.map_err(|error| {
+        if error.starts_with("PIPE_NOT_RUNNING:") {
+            "DeskDive daemon is not running. Start it explicitly from Activity → Session before using this panel.".to_string()
+        } else {
+            error
+        }
+    })
+}
+
 async fn ensure_daemon(executable: &Path) -> Result<CurrentStatus, String> {
     match read_status().await {
         Ok(status) => return Ok(status),
@@ -713,6 +725,53 @@ pub async fn run_prompt(prompt: String, configured_path: Option<String>) -> Resu
 
 
 
+fn valid_rect(rect: &EngineRect) -> bool {
+    rect.width > 0 && rect.height > 0 && rect.width <= 32_768 && rect.height <= 32_768
+}
+
+/// Engine payloads are untrusted input: reject impossible geometry and
+/// clamp/drop out-of-range pointer and window metadata before the renderer.
+fn validate_observation(
+    bounds: &EngineRect,
+    monitors: &[EngineMonitorInfo],
+    active_window: &mut Option<EngineWindowInfo>,
+    pointer: &mut Option<EnginePointerState>,
+) -> Result<(), String> {
+    if !valid_rect(bounds) {
+        return Err("DeskDive returned invalid observation bounds.".into());
+    }
+    if monitors.len() > 32 {
+        return Err("DeskDive returned too many monitors.".into());
+    }
+    for monitor in monitors {
+        if monitor.id.is_empty() || monitor.id.len() > 256 || !valid_rect(&monitor.bounds)
+            || !monitor.scale_factor.is_finite()
+            || !(0.1..=8.0).contains(&monitor.scale_factor)
+            || monitor.work_area.as_ref().is_some_and(|area| !valid_rect(area))
+        {
+            return Err("DeskDive returned invalid monitor metadata.".into());
+        }
+    }
+    if let Some(window) = active_window.as_mut() {
+        window.title = window.title.chars().take(512).collect();
+        if let Some(app) = window.app.as_mut() {
+            *app = app.chars().take(256).collect();
+        }
+        if window.bounds.as_ref().is_some_and(|rect| !valid_rect(rect)) {
+            window.bounds = None;
+        }
+    }
+    if let Some(state) = pointer.as_ref() {
+        let point = &state.point;
+        if !point.x.is_finite() || !point.y.is_finite()
+            || !(0.0..=1.0).contains(&point.x) || !(0.0..=1.0).contains(&point.y)
+        {
+            *pointer = None;
+        }
+    }
+    Ok(())
+}
+
 /// Capture an explicit, one-shot desktop observation through DeskDive Engine IPC v2.
 pub async fn observe(
     monitor_id: Option<String>,
@@ -732,7 +791,8 @@ pub async fn observe(
     let response: EngineResponse = rmp_serde::from_slice(&bytes)
         .map_err(|error| format!("Invalid DeskDive observation response: {error}"))?;
     match response {
-        EngineResponse::Observation { observation_id, bounds, image, monitors, active_window, pointer } => {
+        EngineResponse::Observation { observation_id, bounds, image, monitors, mut active_window, mut pointer } => {
+            validate_observation(&bounds, &monitors, &mut active_window, &mut pointer)?;
             if image.len() < 4 || image.len() > MAX_OBSERVATION_JPEG_BYTES
                 || !image.starts_with(&[0xff, 0xd8]) || !image.ends_with(&[0xff, 0xd9]) {
                 return Err("DeskDive returned an invalid or oversized JPEG observation.".into());
@@ -787,7 +847,11 @@ pub async fn memory_manage(
 
     let executable = resolve_engine(configured_path.as_deref())?;
     let started = Instant::now();
-    ensure_daemon(&executable).await?;
+    if action == "list" {
+        require_daemon().await?;
+    } else {
+        ensure_daemon(&executable).await?;
+    }
     let bytes = exchange(engine_request, STATUS_TIMEOUT).await?;
     let response: EngineResponse = rmp_serde::from_slice(&bytes)
         .map_err(|error| format!("Invalid DeskDive Memory response: {error}"))?;
@@ -819,9 +883,9 @@ pub async fn memory_manage(
 pub async fn runtime_settings_get(
     configured_path: Option<String>,
 ) -> Result<RuntimeSettingsResult, String> {
-    let executable = resolve_engine(configured_path.as_deref())?;
+    let _executable = resolve_engine(configured_path.as_deref())?;
     let started = Instant::now();
-    let current = ensure_daemon(&executable).await?;
+    let current = require_daemon().await?;
     Ok(RuntimeSettingsResult {
         settings: current.settings,
         duration_ms: started.elapsed().as_millis() as u64,
@@ -1103,6 +1167,28 @@ mod tests {
         assert!(is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::ConnectionRefused)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::PermissionDenied)));
         assert!(!is_missing_daemon_pipe(&io::Error::from(io::ErrorKind::InvalidData)));
+    }
+
+    #[test]
+    fn observation_validation_rejects_impossible_geometry_and_drops_bad_pointer() {
+        let bounds = EngineRect { x: 0, y: 0, width: 1920, height: 1080 };
+        let mut window = None;
+        let mut pointer = Some(EnginePointerState {
+            point: EngineNormPoint { x: f64::NAN, y: 0.5 },
+            left: false, right: false, scroll: 0,
+        });
+        assert!(validate_observation(&bounds, &[], &mut window, &mut pointer).is_ok());
+        assert!(pointer.is_none());
+        let zero = EngineRect { x: 0, y: 0, width: 0, height: 1080 };
+        assert!(validate_observation(&zero, &[], &mut window, &mut pointer).is_err());
+        let bad_monitor = EngineMonitorInfo {
+            id: "m1".into(),
+            bounds: bounds.clone(),
+            scale_factor: f64::INFINITY,
+            primary: true,
+            work_area: None,
+        };
+        assert!(validate_observation(&bounds, &[bad_monitor], &mut window, &mut pointer).is_err());
     }
 
     #[test]

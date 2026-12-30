@@ -13,13 +13,20 @@ export interface CommandPaletteItem {
   run: () => void;
 }
 
+/** Fold Arabic/Persian letter variants and ZWNJ so fa search matches either keyboard. */
+export function normalizeSearchText(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase()
+    .replaceAll("ي", "ی").replaceAll("ك", "ک").replaceAll("ة", "ه")
+    .replaceAll("‌", " ").replace(/\s+/g, " ").trim();
+}
+
 /** Pure, case-insensitive filtering shared with the palette regression tests. */
 export function filterCommands(items: CommandPaletteItem[], query: string): CommandPaletteItem[] {
-  const needle = query.trim().normalize("NFKC").toLocaleLowerCase();
+  const needle = normalizeSearchText(query);
   if (!needle) return items;
   return items.filter((item) =>
     [item.en, item.fa, ...item.keywords]
-      .some((value) => value.normalize("NFKC").toLocaleLowerCase().includes(needle)),
+      .some((value) => normalizeSearchText(value).includes(needle)),
   );
 }
 
@@ -104,13 +111,20 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const results = useMemo(() => filterCommands(commands, query), [commands, query]);
 
   useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     searchRef.current?.focus();
     return () => {
-      // Return keyboard focus to the control that opened the palette.
-      const trigger = document.querySelector<HTMLElement>("[data-command-palette-trigger='true']");
-      trigger?.focus();
+      // Return keyboard focus to whatever opened the palette (Ctrl+K keeps
+      // the user's place; the topbar trigger is only a fallback).
+      if (previous && document.contains(previous)) previous.focus();
+      else document.querySelector<HTMLElement>("[data-command-palette-trigger='true']")?.focus();
     };
   }, []);
+
+  useEffect(() => {
+    document.getElementById("command-palette-option-" + selectedIndex)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
 
   useEffect(() => {
     setSelectedIndex((current) => Math.min(current, Math.max(0, results.length - 1)));

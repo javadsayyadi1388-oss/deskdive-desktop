@@ -76,7 +76,7 @@ export default function Onboarding() {
           "میکروفون فقط هنگام استفاده از صدا خواسته می‌شود. ضبط صفحه با موتور و تأیید محلی خودش است — این پنجره نمی‌تواند دورش بزند.")}</p>
         <div className="btn-row">
           <button className="btn" onClick={() => void testMic()}><Icon name="mic" size={15} />{t("Test microphone", "تست میکروفون")}</button>
-          {micState === "ok" && <Badge tone="success">{t("Microphone works", "میکروفون کار می‌کند")}</Badge>}
+          {micState === "ok" && <Badge tone="success">{t("Browser microphone access works (Engine device check is in Models → Voice)", "دسترسی میکروفون مرورگر کار می‌کند (بررسی دستگاه موتور در مدل‌ها ← صدا است)")}</Badge>}
           {micState === "denied" && <Badge tone="warning">{t("Microphone blocked — you can allow it later", "میکروفون مسدود است — بعداً می‌توانید اجازه دهید")}</Badge>}
         </div>
       </>),
@@ -84,19 +84,15 @@ export default function Onboarding() {
     {
       title: t("One safe trial task", "یک کار آزمایشی امن"),
       body: (<>
-        <p>{t("Start in “Show me” mode: DeskDive points and explains before it touches anything. You can switch to “Do” in the floating bar whenever you trust a task.",
-          "با حالت «نشانم بده» شروع کنید: دسک‌دایو قبل از دست‌زدن به چیزی، نشان می‌دهد و توضیح می‌دهد. هر وقت به کاری اعتماد داشتید، در نوار شناور به «انجام بده» بروید.")}</p>
-        <div className="btn-row">
-          <button className={cx("btn", prefs.barMode === "show" && "btn-primary")} onClick={() => setPrefs({ barMode: "show" })}>{t("Show me", "نشانم بده")}</button>
-          <button className={cx("btn", prefs.barMode === "do" && "btn-primary")} onClick={() => setPrefs({ barMode: "do" })}>{t("Do", "انجام بده")}</button>
-        </div>
+        <p>{t("Try a harmless task first. The Engine's own HUD and approval rules stay in control, and execution mode (standard, step confirmation, dry run, guided) is an Engine setting under System → Settings.",
+          "اول یک کار بی‌خطر را امتحان کنید. HUD و قواعد تأیید خود موتور برقرار می‌مانند و حالت اجرا (استاندارد، تأیید مرحله‌ای، اجرای آزمایشی، راهنمایی‌شده) تنظیم خود موتور در سیستم ← تنظیمات است.")}</p>
       </>),
     },
     {
       title: t("You're set", "تمام شد"),
       body: (<>
-        <p>{t("The floating bar lives at the bottom of your screen (Ctrl+Alt+G in the desktop app, Esc collapses it). The tray icon mirrors its state. Everything else is in the six sections here.",
-          "نوار شناور پایین صفحهٔ شماست (در برنامهٔ دسکتاپ Ctrl+Alt+G، با Esc جمع می‌شود). آیکون کنار ساعت حالتش را نشان می‌دهد. بقیهٔ چیزها در همین شش بخش است.")}</p>
+        <p>{t("The Dynamic Notch lives at the top center of your screen (Ctrl+Alt+G in the desktop app, Esc collapses it). Everything else is in the six sections here.",
+          "نوار Dynamic Notch بالای وسط صفحهٔ شماست (در برنامهٔ دسکتاپ Ctrl+Alt+G، با Esc جمع می‌شود). بقیهٔ چیزها در همین شش بخش است.")}</p>
         <div className="btn-row">
           <a className="btn" href="#/bar" onClick={() => finish()}>{t("See the floating bar", "دیدن نوار شناور")}</a>
           <button className="btn" onClick={() => { finish(); navigate("home"); }}>{t("Go home", "رفتن به خانه")}</button>

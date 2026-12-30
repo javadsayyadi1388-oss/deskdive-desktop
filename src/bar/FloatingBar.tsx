@@ -48,12 +48,14 @@ export default function FloatingBar() {
   const [resultText, setResultText] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [muted, setMuted] = useState(false);
-  const [recordingIndicator, setRecordingIndicator] = useState<boolean | null>(false);
+  // Unknown until the Engine reports otherwise; never imply idle.
+  const [recordingIndicator, setRecordingIndicator] = useState<boolean | null>(null);
   const [monitors, setMonitors] = useState<BarMonitorInfo[]>([]);
   const [selectedMonitorId, setSelectedMonitorId] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const recognition = useRef<{ stop: () => void } | null>(null);
   const busyRef = useRef(false);
+  const taskGenerationRef = useRef(0);
 
   const setBusyState = (next: boolean) => {
     busyRef.current = next;
@@ -114,6 +116,9 @@ export default function FloatingBar() {
         }
       }),
       api.event.listen<EngineTaskStateEvent>("engine-task-state", ({ payload }) => {
+        const generation = payload.generation ?? 0;
+        if (generation < taskGenerationRef.current) return;
+        taskGenerationRef.current = generation;
         if (payload.state === "submitting" || payload.state === "running") {
           setBusyState(true);
           setCompact(false);
@@ -122,7 +127,6 @@ export default function FloatingBar() {
         }
         if (payload.state === "stop_requested") {
           setBusyState(true);
-          setState("paused");
           setResultText(t("Stop requested. Waiting for the Engine to confirm the final state.", "درخواست توقف ارسال شد؛ منتظر تأیید وضعیت نهایی موتور هستیم."));
         }
         if (payload.outcome) {
@@ -227,7 +231,8 @@ export default function FloatingBar() {
 
   const stop = async () => {
     if (!busyRef.current) return;
-    setState("paused");
+    // Stop-pending is not Engine-confirmed pause; keep the working state
+    // until the Engine reports its final outcome.
     setResultText(t("Sending Stop to the Engine…", "درخواست توقف به موتور ارسال می‌شود…"));
     try {
       await stopEngineTask();
@@ -258,6 +263,7 @@ export default function FloatingBar() {
     const speech = new (Constructor as new () => {
       lang: string; interimResults: boolean;
       onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onstart: (() => void) | null;
       onend: (() => void) | null; onerror: (() => void) | null;
       start: () => void; stop: () => void;
     })();
@@ -275,11 +281,21 @@ export default function FloatingBar() {
       setState("error");
       setResultText(t("Browser speech recognition failed. Type the request instead.", "تشخیص گفتار مرورگر ناموفق بود؛ درخواست را تایپ کنید."));
     };
+    speech.onstart = () => {
+      setState("listening");
+      setResultText(t("Browser dictation is active. The browser speech service may process audio; text reaches the Engine only after Send.",
+        "دیکتهٔ مرورگر فعال است؛ سرویس گفتار مرورگر ممکن است صدا را پردازش کند؛ متن فقط پس از ارسال به موتور می‌رسد."));
+    };
     recognition.current = speech;
     setCompact(false);
-    setState("listening");
-    setResultText(t("Browser dictation is active. Text is sent to the Engine only after Send.", "دیکتهٔ مرورگر فعال است؛ متن فقط پس از ارسال به موتور فرستاده می‌شود."));
-    speech.start();
+    setResultText(t("Starting browser dictation…", "در حال شروع دیکتهٔ مرورگر…"));
+    try {
+      speech.start();
+    } catch {
+      recognition.current = null;
+      setState("error");
+      setResultText(t("Browser speech recognition could not start. Type the request instead.", "تشخیص گفتار مرورگر شروع نشد؛ درخواست را تایپ کنید."));
+    }
   };
 
   const labels: Record<BarState, string> = {
