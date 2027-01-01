@@ -137,7 +137,8 @@ mod tests {
     #[test]
     fn round_trip_through_versioned_wrapper() {
         let path = temp_prefs("roundtrip");
-        let prefs = serde_json::json!({"lang": "fa", "theme": "dark", "enginePath": "C:/x/deskdive.exe"});
+        let prefs =
+            serde_json::json!({"lang": "fa", "theme": "dark", "enginePath": "C:/x/deskdive.exe"});
         let saved = save_prefs(&path, &prefs).unwrap();
         assert_eq!(saved, prefs);
         assert_eq!(load_prefs(&path), prefs);

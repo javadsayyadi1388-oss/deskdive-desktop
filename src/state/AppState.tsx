@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  EngineError, connectHost as bridgeConnect, disconnectHost as bridgeDisconnect, extractFacts, isBridge, parseConnectOutcome, probeEngine,
-  redact, redactValue, runEngine, safeJson, startEventStream,
-  type ConnectHost, type EventStreamHandle,
+  EngineError, connectHost as bridgeConnect, disconnectHost as bridgeDisconnect, extractFacts, isBridge, parseConnectResult, probeEngine,
+  redact, redactValue, runEngine, safeJson,
+  type ConnectHost,
 } from "../engine/adapter";
-import type { EngineCommandKind, EngineEvent, EngineFacts, EngineProbe, EngineRunResult, Json } from "../engine/types";
+import type { EngineCommandKind, EngineFacts, EngineProbe, EngineRunResult, Json } from "../engine/types";
 import { parseRoute, type Route } from "../routes";
 
 export type Theme = "light" | "dark";
@@ -32,8 +32,10 @@ export const DEFAULT_PREFS: AppPrefs = {
 };
 export const COMMAND_LINES: Record<EngineCommandKind, string> = {
   probe: "deskdive --version", help: "deskdive --help",
-  doctor: "deskdive doctor --json", doctor_auth: "deskdive doctor --json --auth",
-  self_check: "deskdive self-check",
+  doctor: "deskdive --json doctor", doctor_auth: "deskdive --json doctor --auth",
+  self_check: "deskdive --json self-check",
+  stop: "deskdive --json stop",
+  mcp_config: "deskdive mcp --print-config",
 };
 
 function readPrefs(): AppPrefs {
@@ -70,12 +72,11 @@ interface Ctx {
   route: Route | "bar"; navigate: (r: Route, tab?: string) => void;
   connected: boolean; bridge: boolean; probe: EngineProbe | null; probing: boolean;
   doctor: Json | null; doctorAt: string | null; facts: EngineFacts;
-  history: RunRecord[]; events: EngineEvent[]; streamState: "idle" | "running" | "error"; streamError: string;
+  history: RunRecord[];
   refreshEngine: () => Promise<void>;
   runKind: (kind: EngineCommandKind) => Promise<EngineRunResult | null>;
   connect: (host: ConnectHost) => Promise<EngineRunResult | null>;
   disconnect: (host: ConnectHost) => Promise<EngineRunResult | null>;
-  toggleStream: () => Promise<void>; clearEvents: () => void;
   toasts: ToastItem[]; pushToast: (tone: ToastItem["tone"], title: string, detail?: string) => void;
   confirm: ConfirmRequest | null; askConfirm: (c: ConfirmRequest) => void; closeConfirm: () => void;
   onboardingOpen: boolean; setOnboardingOpen: (open: boolean) => void;
@@ -96,15 +97,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<Json | null>(null);
   const [doctorAt, setDoctorAt] = useState<string | null>(null);
   const [history, setHistory] = useState<RunRecord[]>([]);
-  const [events, setEvents] = useState<EngineEvent[]>([]);
-  const [streamState, setStreamState] = useState<Ctx["streamState"]>("idle");
-  const [streamError, setStreamError] = useState("");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const streamRef = useRef<EventStreamHandle | null>(null);
-  const streamStartingRef = useRef(false);
   const bridge = isBridge();
 
   const t = useCallback((en: string, fa: string) => (prefs.lang === "fa" ? fa : en), [prefs.lang]);
@@ -214,14 +210,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const result = await bridgeConnect(host, prefs.enginePath);
       record(`connect:${host}`, `deskdive connect ${host}`, result);
-      const outcome = parseConnectOutcome(result);
+      const { outcome, path: hostConfigPath } = parseConnectResult(result);
       pushToast(result.ok && outcome !== "unknown" ? "success" : "error",
         !result.ok || outcome === "unknown"
           ? t(`Could not connect ${host}`, `اتصال ${host} ناموفق بود`)
           : outcome === "already_connected"
             ? t(`${host}: an entry already exists (kept as-is; it may be customized or stale)`, `${host}: ورودی از قبل وجود دارد (دست‌نخورده ماند؛ ممکن است سفارشی یا قدیمی باشد)`)
             : t(`Registered DeskDive for ${host}`, `دسک‌دایو برای ${host} ثبت شد`),
-        redact(result.stderr).slice(0, 220) || undefined);
+        (hostConfigPath ? hostConfigPath : redact(result.stderr).slice(0, 220)) || undefined);
       return result;
     } catch (error) {
       pushToast("error", t("Engine error", "خطای موتور"), error instanceof EngineError ? error.shape.userMessage : String(error));
@@ -238,14 +234,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const result = await bridgeDisconnect(host, prefs.enginePath);
       record(`disconnect:${host}`, `deskdive disconnect ${host}`, result);
-      const outcome = parseConnectOutcome(result);
+      const { outcome, path: hostConfigPath } = parseConnectResult(result);
       pushToast(result.ok && outcome !== "unknown" ? "success" : "error",
         !result.ok || outcome === "unknown"
           ? t(`Could not disconnect ${host}`, `قطع اتصال ${host} ناموفق بود`)
           : outcome === "already_disconnected"
             ? t(`${host}: no managed entry was removed (a customized entry may remain)`, `${host}: ورودی مدیریت‌شده‌ای حذف نشد (ممکن است ورودی سفارشی باقی مانده باشد)`)
             : t(`Removed DeskDive registration for ${host}`, `ثبت دسک‌دایو برای ${host} حذف شد`),
-        redact(result.stderr).slice(0, 220) || undefined);
+        (hostConfigPath ? hostConfigPath : redact(result.stderr).slice(0, 220)) || undefined);
       return result;
     } catch (error) {
       pushToast("error", t("Engine error", "خطای موتور"), error instanceof EngineError ? error.shape.userMessage : String(error));
@@ -254,49 +250,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [bridge, prefs.enginePath, pushToast, record, t]);
 
 
-  const toggleStream = useCallback(async () => {
-    if (streamStartingRef.current) return;
-    if (streamRef.current) {
-      await streamRef.current.stop().catch(() => undefined);
-      streamRef.current = null; setStreamState("idle");
-      return;
-    }
-    if (!bridge) {
-      setStreamState("error");
-      setStreamError(t("Live events need the installed desktop app and a connected engine.", "رویداد زنده به برنامهٔ دسکتاپ و موتور متصل نیاز دارد."));
-      return;
-    }
-    streamStartingRef.current = true;
-    try {
-      setStreamError("");
-      streamRef.current = await startEventStream(
-        (event) => setEvents((prev) => prev.some((item) => item.id === event.id)
-          ? prev : [event, ...prev].slice(0, 400)),
-        (reason) => { streamRef.current = null; setStreamState("error"); setStreamError(reason); },
-      );
-      setStreamState("running");
-    } catch (error) {
-      setStreamState("error");
-      setStreamError(error instanceof EngineError ? error.shape.userMessage : String(error));
-    } finally {
-      streamStartingRef.current = false;
-    }
-  }, [bridge, t]);
-
-  useEffect(() => () => { void streamRef.current?.stop().catch(() => undefined); }, []);
 
   const value = useMemo<Ctx>(() => ({
     prefs, setPrefs, lang: prefs.lang, t, route, navigate,
     connected: probe?.phase === "ready", bridge, probe, probing,
-    doctor, doctorAt, facts: extractFacts(doctor), history, events, streamState, streamError,
-    refreshEngine, runKind, connect, disconnect, toggleStream,
-    clearEvents: () => setEvents([]),
+    doctor, doctorAt, facts: extractFacts(doctor), history,
+    refreshEngine, runKind, connect, disconnect,
     toasts, pushToast, confirm,
     askConfirm: (request: ConfirmRequest) => setConfirm((current) => current ?? request),
     closeConfirm: () => setConfirm(null),
     onboardingOpen, setOnboardingOpen, mobileNavOpen, setMobileNavOpen,
-  }), [prefs, setPrefs, t, route, navigate, bridge, probe, probing, doctor, doctorAt, history, events,
-    streamState, streamError, refreshEngine, runKind, connect, disconnect, toggleStream, toasts, pushToast,
+  }), [prefs, setPrefs, t, route, navigate, bridge, probe, probing, doctor, doctorAt, history,
+    refreshEngine, runKind, connect, disconnect, toasts, pushToast,
     confirm, onboardingOpen, mobileNavOpen]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

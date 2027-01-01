@@ -57,8 +57,8 @@ export default function Onboarding() {
     {
       title: t("Choose a model", "انتخاب مدل"),
       body: (<>
-        <p>{t("Use a local model with Ollama, or an API key managed by the engine itself. This window never stores API keys. The doctor report shows which model roles are actually configured.",
-          "از مدل محلی با اولما استفاده کنید، یا کلید API که خود موتور مدیریت می‌کند. این پنجره هیچ کلیدی نگه نمی‌دارد. گزارش doctor نشان می‌دهد کدام نقش‌های مدل واقعاً تنظیم شده‌اند.")}</p>
+        <p>{t("Configure a provider in deskdive.toml version = 3 (local Ollama or a cloud model); keys are referenced by api_key_env and this window never stores them. Doctor --auth checks config and credential presence.",
+          "ارائه‌دهنده را در deskdive.toml با version = 3 تنظیم کنید (اولمای محلی یا مدل ابری)؛ کلیدها با api_key_env ارجاع داده می‌شوند و این پنجره آن‌ها را نگه نمی‌دارد. گزینهٔ doctor --auth پیکربندی و حاضر بودن اعتبارنامه را بررسی می‌کند.")}</p>
         <div className="btn-row">
           <button className="btn" disabled={!connected || testing} onClick={async () => {
             setTesting(true); await runKind("doctor_auth"); setTesting(false);
@@ -72,11 +72,11 @@ export default function Onboarding() {
     {
       title: t("Permissions, when needed", "مجوزها، هنگام نیاز"),
       body: (<>
-        <p>{t("Microphone is asked only when you use voice. Screen capture is handled by the engine and its local confirmation — this window cannot bypass it.",
-          "میکروفون فقط هنگام استفاده از صدا خواسته می‌شود. ضبط صفحه با موتور و تأیید محلی خودش است — این پنجره نمی‌تواند دورش بزند.")}</p>
+        <p>{t("Microphone is asked only for browser dictation in the Notch. Engine voice needs a full_duplex/hybrid topology in config v3. Moving your mouse or pressing a key takes over instantly — there is no confirmation popup in Engine v0.6.",
+          "میکروفون فقط برای دیکتهٔ مرورگر در نوار خواسته می‌شود. صدای موتور به توپولوژی full_duplex یا hybrid در پیکربندی v3 نیاز دارد. حرکت موس یا فشردن کلید بلافاصله کنترل را برمی‌گرداند — در موتور v0.6 پنجرهٔ تأیید وجود ندارد.")}</p>
         <div className="btn-row">
           <button className="btn" onClick={() => void testMic()}><Icon name="mic" size={15} />{t("Test microphone", "تست میکروفون")}</button>
-          {micState === "ok" && <Badge tone="success">{t("Browser microphone access works (Engine device check is in Models → Voice)", "دسترسی میکروفون مرورگر کار می‌کند (بررسی دستگاه موتور در مدل‌ها ← صدا است)")}</Badge>}
+          {micState === "ok" && <Badge tone="success">{t("Browser microphone access works (this is browser dictation, not Engine voice)", "دسترسی میکروفون مرورگر کار می‌کند (این دیکتهٔ مرورگر است، نه صدای موتور)")}</Badge>}
           {micState === "denied" && <Badge tone="warning">{t("Microphone blocked — you can allow it later", "میکروفون مسدود است — بعداً می‌توانید اجازه دهید")}</Badge>}
         </div>
       </>),
@@ -84,8 +84,8 @@ export default function Onboarding() {
     {
       title: t("One safe trial task", "یک کار آزمایشی امن"),
       body: (<>
-        <p>{t("Try a harmless task first. The Engine's own HUD and approval rules stay in control, and execution mode (standard, step confirmation, dry run, guided) is an Engine setting under System → Settings.",
-          "اول یک کار بی‌خطر را امتحان کنید. HUD و قواعد تأیید خود موتور برقرار می‌مانند و حالت اجرا (استاندارد، تأیید مرحله‌ای، اجرای آزمایشی، راهنمایی‌شده) تنظیم خود موتور در سیستم ← تنظیمات است.")}</p>
+        <p>{t("Try a harmless Plan task first — it observes without injecting input. Run acts, Guide only overlays. Tasks are passed as a CLI argument in Engine v0.6, so do not paste secrets into them.",
+          "اول یک کار بی‌خطر با حالت Plan امتحان کنید — بدون تزریق ورودی مشاهده می‌کند. حالت Run اقدام می‌کند و Guide فقط پوشش نمایش می‌دهد. کارها در موتور v0.6 به‌صورت آرگومان فرمان داده می‌شوند، پس رازها را در آن‌ها نگذارید.")}</p>
       </>),
     },
     {

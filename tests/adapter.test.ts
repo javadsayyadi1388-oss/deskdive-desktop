@@ -4,7 +4,6 @@ import {
   classifyProbeFailure,
   extractFacts,
   normalizeStatus,
-  parseEventLine,
   parseHelpCommands,
   parseVersion,
   redact,
@@ -17,7 +16,7 @@ import type { EngineRunResult, Json } from "../src/engine/types";
  * Unit tests for the pure functions in src/engine/adapter.ts.
  *
  * These intentionally avoid the Tauri bridge (probeEngine/runEngine/
- * connectHost/startEventStream) and src/routes.ts, so they stay valid while
+ * connectHost) and src/routes.ts, so they stay valid while
  * the frontend and the Rust backend are refactored around the fixed IPC
  * contract documented in docs/ipc-contract.md.
  */
@@ -96,7 +95,7 @@ describe("redact", () => {
   });
 
   it("leaves ordinary text, versions and loopback URLs untouched", () => {
-    const text = "deskdive 0.5.2 ready at http://127.0.0.1:11434 (pid 4820)";
+    const text = "deskdive 0.6.0-rc1 ready at http://127.0.0.1:11434 (pid 4820)";
     expect(redact(text)).toBe(text);
   });
 
@@ -178,7 +177,7 @@ describe("safeJson", () => {
 // ---------------------------------------------------------------------------
 describe("parseVersion", () => {
   it("extracts a semver from --version output", () => {
-    expect(parseVersion(null, runResult("deskdive 0.5.2\n"))).toBe("0.5.2");
+    expect(parseVersion(null, runResult("deskdive 0.6.0-rc1\n"))).toBe("0.6.0-rc1");
     expect(parseVersion(null, runResult("DeskDive v1.2.3 (windows x64)"))).toBe("v1.2.3");
     expect(parseVersion(null, runResult("deskdive 0.6.0-beta.1"))).toBe("0.6.0-beta.1");
     expect(parseVersion(null, runResult("deskdive 0.6.0-beta.1+build5"))).toBe(
@@ -189,8 +188,8 @@ describe("parseVersion", () => {
 
   it("prefers the probe result over the fallback result", () => {
     expect(
-      parseVersion(runResult("deskdive 0.4.0"), runResult("deskdive 0.5.2")),
-    ).toBe("0.5.2");
+      parseVersion(runResult("deskdive 0.5.2"), runResult("deskdive 0.6.0-rc1")),
+    ).toBe("0.6.0-rc1");
   });
 
   it("falls back to the other result when the probe stdout is empty", () => {
@@ -199,7 +198,7 @@ describe("parseVersion", () => {
   });
 
   it("uses the first non-empty line", () => {
-    expect(parseVersion(null, runResult("\n\ndeskdive 0.5.2\nmore"))).toBe("0.5.2");
+    expect(parseVersion(null, runResult("\n\ndeskdive 0.6.0-rc1\nmore"))).toBe("0.6.0-rc1");
   });
 
   it("returns the trimmed first line (capped) when no version is present", () => {
@@ -252,34 +251,34 @@ describe("classifyProbeFailure", () => {
 // ---------------------------------------------------------------------------
 describe("parseHelpCommands", () => {
   const help = [
-    "DeskDive — desktop agent engine",
+    "Native Rust real-time desktop control agent",
     "",
-    "Usage: deskdive <COMMAND>",
+    "Usage: deskdive [OPTIONS] <COMMAND>",
     "",
     "Commands:",
-    "  ui          Start the local HUD",
-    "  doctor      Run health checks",
-    "  self-check  Run the built-in self check",
-    "  connect     Register the MCP server with a host",
-    "  mcp         Serve MCP over stdio",
-    "  events      Stream engine events",
+    "  run         Run a desktop control task",
+    "  plan        Plan a desktop task",
+    "  guide       Render guidance overlays",
+    "  agent       Launch an installed coding CLI",
+    "  mcp         Serve the six desktop tools over Stdio MCP",
+    "  connect     Register DeskDive Stdio MCP with a host",
+    "  disconnect  Remove DeskDive Stdio MCP registration",
+    "  stop        Stop an active session",
+    "  doctor      Check configuration and credentials",
+    "  self-check  Run a local self-check",
+    "  record      Record desktop frames to MP4",
     "  help        Print this message",
     "",
     "Options:",
+    "  --json      Emit JSON",
     "  --version   Print version",
     "  --help      Print help",
-    "  --json      Emit JSON",
   ].join("\n");
 
-  it("extracts indented subcommand names in order", () => {
+  it("extracts the eleven v0.6 subcommands in order", () => {
     expect(parseHelpCommands(help)).toEqual([
-      "ui",
-      "doctor",
-      "self-check",
-      "connect",
-      "mcp",
-      "events",
-      "help",
+      "run", "plan", "guide", "agent", "mcp", "connect", "disconnect",
+      "stop", "doctor", "self-check", "record", "help",
     ]);
   });
 
@@ -293,109 +292,15 @@ describe("parseHelpCommands", () => {
   });
 
   it("deduplicates repeated command lines", () => {
-    expect(parseHelpCommands("  doctor  a\n  doctor  b\n  events  c")).toEqual([
+    expect(parseHelpCommands("  doctor  a\n  doctor  b\n  stop  c")).toEqual([
       "doctor",
-      "events",
+      "stop",
     ]);
   });
 
   it("handles CRLF line endings and empty help", () => {
-    expect(parseHelpCommands("  doctor  a\r\n  events  b\r\n")).toEqual(["doctor", "events"]);
+    expect(parseHelpCommands("  doctor  a\r\n  stop  b\r\n")).toEqual(["doctor", "stop"]);
     expect(parseHelpCommands("")).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// parseEventLine
-// ---------------------------------------------------------------------------
-describe("parseEventLine", () => {
-  it("parses a JSON event line with all fields", () => {
-    const line = JSON.stringify({
-      id: "evt-42",
-      at: "2026-12-27T20:00:00Z",
-      category: "daemon",
-      level: "info",
-      event: "daemon_ready",
-      detail: "control plane answered",
-    });
-    const event = parseEventLine(line, 0);
-    expect(event).not.toBeNull();
-    expect(event?.id).toBe("evt-42");
-    expect(event?.at).toBe("2026-12-27T20:00:00Z");
-    expect(event?.category).toBe("daemon");
-    expect(event?.level).toBe("info");
-    expect(event?.title).toBe("daemon_ready");
-    expect(event?.detail).toBe("control plane answered");
-    expect(event?.raw).toBe(line);
-  });
-
-  it("normalizes level 'warning' to 'warn' and reads severity", () => {
-    expect(parseEventLine('{"level":"warning","message":"careful"}', 1)?.level).toBe("warn");
-    expect(parseEventLine('{"severity":"error","message":"boom"}', 2)?.level).toBe("error");
-    expect(parseEventLine('{"level":"DEBUG","message":"x"}', 3)?.level).toBe("debug");
-  });
-
-  it("defaults unknown or missing levels to info", () => {
-    expect(parseEventLine('{"level":"shouty","message":"x"}', 0)?.level).toBe("info");
-    expect(parseEventLine('{"message":"x"}', 0)?.level).toBe("info");
-  });
-
-  it("converts numeric timestamps (seconds and milliseconds) to ISO", () => {
-    const seconds = parseEventLine('{"ts":1766872800,"message":"x"}', 0);
-    expect(seconds?.at).toBe(new Date(1766872800 * 1000).toISOString());
-    const millis = parseEventLine('{"timestamp":1766872800123,"message":"x"}', 0);
-    expect(millis?.at).toBe(new Date(1766872800123).toISOString());
-  });
-
-  it("falls back across title/category field aliases", () => {
-    const event = parseEventLine('{"kind":"takeover","source":"input","message":"paused"}', 5);
-    expect(event?.title).toBe("takeover");
-    expect(event?.category).toBe("input");
-    expect(event?.detail).toBe("paused");
-    expect(event?.id).toMatch(/^evt-\d+-5$/);
-  });
-
-  it("redacts nested secrets from JSON event details and raw payloads", () => {
-    const event = parseEventLine(JSON.stringify({
-      event: "auth_check",
-      detail: {
-        api_key: "supersecretvalue123",
-        message: "Authorization: Bearer abc123.def456",
-        safe: "local engine ready",
-      },
-    }), 8);
-    expect(event?.detail).toContain("[redacted]");
-    expect(event?.detail).toContain("local engine ready");
-    expect(event?.raw).toContain('"api_key":"[redacted]"');
-    expect(event?.raw).not.toContain("supersecretvalue123");
-    expect(event?.raw).not.toContain("abc123");
-  });
-
-  it("redacts credentials from non-JSON event lines", () => {
-    const event = parseEventLine("request failed Authorization: Bearer abc123.def456", 9);
-    expect(event?.title).toBe("request failed Authorization: Bearer [redacted]");
-    expect(event?.detail).toBe(event?.title);
-    expect(event?.raw).not.toContain("abc123");
-  });
-
-  it("treats non-JSON lines as raw info events", () => {
-    const event = parseEventLine("daemon starting on pipe deskdive", 7);
-    expect(event?.category).toBe("raw");
-    expect(event?.level).toBe("info");
-    expect(event?.title).toBe("daemon starting on pipe deskdive");
-    expect(event?.detail).toBe("daemon starting on pipe deskdive");
-    expect(event?.raw).toBe("daemon starting on pipe deskdive");
-    expect(event?.id).toMatch(/^evt-\d+-7$/);
-  });
-
-  it("treats JSON arrays and primitives as raw lines", () => {
-    expect(parseEventLine("[1,2,3]", 0)?.category).toBe("raw");
-    expect(parseEventLine("42", 0)?.category).toBe("raw");
-  });
-
-  it("returns null for empty or whitespace-only lines", () => {
-    expect(parseEventLine("", 0)).toBeNull();
-    expect(parseEventLine("   \t ", 3)).toBeNull();
   });
 });
 
@@ -453,122 +358,75 @@ describe("normalizeStatus", () => {
 // extractFacts
 // ---------------------------------------------------------------------------
 describe("extractFacts", () => {
-  // A realistic doctor --json payload. NOTE: the exact engine schema is not
-  // yet verified on Windows (see docs/feature-coverage.md); extractFacts is
-  // deliberately tolerant and this fixture pins its current behavior.
+  // Engine v0.6 `doctor --json` shape (runtime.rs run_doctor_cmd).
   const doctor: Json = {
-    engine: { status: "ready", version: "0.5.2" },
-    daemon: { status: "ready", pid: 4820, uptime_seconds: 5400 },
-    ipc: { status: "ok", transport: "named_pipe", latency_ms: 3 },
-    capture: { status: "ok", backend: "screen", monitors: 2, frame_ms: 9 },
-    input_injection: { status: "degraded", note: "elevated window in focus" },
-    input_monitoring: { status: "ok" },
-    hud: { status: "ok", monitor: "primary" },
-    microphone: { status: "missing" },
-    recording: { status: "disabled" },
-    mcp: { status: "ok", clients: 1 },
-    roles: [
-      { role: "brain", provider: "ollama", model: "local-model", endpoint: "http://127.0.0.1:11434", status: "ok" },
-      { role: "motor", provider: "local", model: "built-in", status: "ok" },
-      { role: "verify", provider: "local", model: "built-in", status: "warning" },
-    ],
+    config: { ok: true, path: "/home/x/.config/deskdive/deskdive.toml", detail: "version=3 providers=1" },
+    auth_checked: true,
+    credentials_ok: true,
+    display: { graphical: true, native_wayland: false, capture_ready: true },
+    audio: { echo_cancellation: "available" },
+    ffmpeg: { available: false, path: "" },
   };
 
-  it("maps each doctor section to a normalized fact", () => {
+  it("maps each v0.6 doctor section to a fact", () => {
     const facts = extractFacts(doctor);
-    expect(facts.daemon.state).toBe("pass");
-    expect(facts.ipc.state).toBe("pass");
+    expect(facts.config.state).toBe("pass");
+    expect(facts.config.detail).toContain("version=3");
+    expect(facts.credentials.state).toBe("pass");
+    expect(facts.display.state).toBe("pass");
     expect(facts.capture.state).toBe("pass");
-    expect(facts.inputInjection.state).toBe("warning");
-    expect(facts.inputMonitor.state).toBe("pass");
-    expect(facts.hud.state).toBe("pass");
-    expect(facts.microphone.state).toBe("fail");
-    expect(facts.recording.state).toBe("fail");
-    expect(facts.mcp.state).toBe("pass");
+    expect(facts.audio.detail).toContain("echo cancellation");
+    expect(facts.ffmpeg.state).toBe("fail");
   });
 
-  it("extracts model roles with provider/model/endpoint/state", () => {
-    const facts = extractFacts(doctor);
-    expect(facts.roles).toHaveLength(3);
-    expect(facts.roles[0]).toEqual({
-      role: "brain",
-      provider: "ollama",
-      model: "local-model",
-      endpoint: "http://127.0.0.1:11434",
-      state: "pass",
-    });
-    expect(facts.roles[1].endpoint).toBe("—");
-    expect(facts.roles[2].state).toBe("warning");
-  });
-
-  it("builds the 11 grouped health checks; models check derives from roles", () => {
+  it("builds the six grouped health checks", () => {
     const facts = extractFacts(doctor);
     expect(facts.checks.map((check) => check.id)).toEqual([
-      "engine",
-      "daemon",
-      "ipc",
-      "capture",
-      "injection",
-      "monitor",
-      "hud",
-      "models",
-      "microphone",
-      "recording",
-      "mcp",
+      "config", "credentials", "display", "capture", "audio", "ffmpeg",
     ]);
     const byId = Object.fromEntries(facts.checks.map((check) => [check.id, check]));
-    expect(byId.engine.state).toBe("pass");
-    expect(byId.engine.group).toBe("engine");
+    expect(byId.config.group).toBe("engine");
     expect(byId.capture.group).toBe("desktop");
-    expect(byId.microphone.group).toBe("voice");
-    expect(byId.mcp.group).toBe("system");
-    // One role warns and none fail, so the aggregate models check warns.
-    expect(byId.models.state).toBe("warning");
-    expect(byId.models.detail).toBe("3 role(s) reported");
+    expect(byId.audio.group).toBe("voice");
+    expect(byId.ffmpeg.group).toBe("system");
   });
 
-  it("redacts secret-bearing model role fields before exposing facts", () => {
+  it("credentials are unknown until doctor --auth actually checks them", () => {
+    const facts = extractFacts({ ...doctor, auth_checked: false, credentials_ok: true });
+    expect(facts.credentials.state).toBe("unknown");
+    expect(facts.credentials.detail).toContain("doctor --auth");
+  });
+
+  it("reports a failing config and missing capture honestly", () => {
     const facts = extractFacts({
-      roles: [{
-        role: "brain",
-        provider: "local",
-        model: "private-model",
-        endpoint: "https://user:password123@example.test/api",
-        api_key: "supersecretvalue123",
-        status: "ok",
-      }],
+      config: { ok: false, path: "deskdive.toml", detail: "version must be 3" },
+      display: { graphical: true, native_wayland: true, capture_ready: false },
     });
-    expect(facts.roles[0].model).toBe("private-model");
-    expect(facts.roles[0].endpoint).toBe("https://[redacted]@example.test/api");
-    expect(JSON.stringify(facts)).not.toContain("password123");
+    expect(facts.config.state).toBe("fail");
+    expect(facts.display.detail).toContain("Wayland");
+    expect(facts.capture.state).toBe("fail");
+    expect(facts.ffmpeg.state).toBe("unknown");
+  });
+
+  it("redacts secret-bearing doctor fields before exposing facts", () => {
+    const facts = extractFacts({
+      config: { ok: true, path: "deskdive.toml", detail: "api_key=supersecretvalue123" },
+    });
     expect(JSON.stringify(facts)).not.toContain("supersecretvalue123");
-  });
-
-  it("supports roles reported as an object map", () => {
-    const facts = extractFacts({
-      roles: {
-        brain: { provider: "ollama", model: "local-model", status: "ok" },
-        motor: { provider: "local", model: "built-in", status: "ok" },
-      },
-    });
-    expect(facts.roles.map((role) => role.role)).toEqual(["brain", "motor"]);
-    expect(facts.checks.find((check) => check.id === "models")?.state).toBe("pass");
   });
 
   it("reports everything unknown for a null doctor payload (engine offline)", () => {
     const facts = extractFacts(null);
-    expect(facts.daemon).toEqual({ state: "unknown", detail: "not reported" });
-    expect(facts.roles).toEqual([]);
-    expect(facts.checks).toHaveLength(11);
+    expect(facts.config).toEqual({ state: "unknown", detail: "not reported" });
+    expect(facts.checks).toHaveLength(6);
     expect(facts.checks.every((check) => check.state === "unknown")).toBe(true);
   });
 
   it("does not invent facts for sections the doctor payload omits", () => {
-    const facts = extractFacts({ daemon: { status: "ready" } });
-    expect(facts.daemon.state).toBe("pass");
+    const facts = extractFacts({ config: { ok: true, detail: "version=3 providers=0" } });
+    expect(facts.config.state).toBe("pass");
     expect(facts.capture.state).toBe("unknown");
-    expect(facts.microphone.state).toBe("unknown");
-    expect(facts.roles).toEqual([]);
+    expect(facts.audio.state).toBe("unknown");
   });
 });
 
@@ -576,10 +434,11 @@ describe("extractFacts", () => {
 // CONNECT_HOSTS (IPC contract constant)
 // ---------------------------------------------------------------------------
 describe("CONNECT_HOSTS", () => {
-  it("is exactly the six allowlisted MCP hosts, without duplicates", () => {
+  it("is exactly the seven v0.6 allowlisted MCP hosts, without duplicates", () => {
     expect([...CONNECT_HOSTS]).toEqual([
       "claude-code",
       "codex",
+      "gemini-cli",
       "opencode",
       "cursor",
       "antigravity",

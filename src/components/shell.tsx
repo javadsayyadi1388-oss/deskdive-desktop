@@ -117,7 +117,7 @@ export function ContextInspector({ onClose }: { onClose: () => void }) {
       <section className="context-section">
         <span className="context-eyebrow">{t("QUICK ACCESS", "دسترسی سریع")}</span>
         <button className="context-link" onClick={() => navigate("activity", "sessions")}>
-          <Icon name="sessions" size={16}/>{t("Sessions & daemon", "نشست‌ها و Daemon")}
+          <Icon name="sessions" size={16}/>{t("Sessions & recording", "نشست‌ها و ضبط")}
           <Icon name="chevronRight" size={14}/>
         </button>
         <button className="context-link" onClick={() => navigate("system", "diagnostics")}>

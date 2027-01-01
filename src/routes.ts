@@ -7,9 +7,9 @@ export interface RouteMeta { id: Route; icon: IconName; titleEn: string; titleFa
 
 export const ROUTE_META: Record<Route, RouteMeta> = {
   home: { id: "home", icon: "dashboard", titleEn: "Home", titleFa: "خانه", descEn: "Ask DeskDive, engine status and recent work.", descFa: "از دسک‌دایو بخواه، وضعیت موتور و کارهای اخیر." },
-  live: { id: "live", icon: "desktop", titleEn: "Live", titleFa: "دسکتاپ زنده", descEn: "Desktop capture health and the pointer studio.", descFa: "سلامت ضبط دسکتاپ و استودیوی اشاره‌گر." },
-  models: { id: "models", icon: "models", titleEn: "Models & Voice", titleFa: "مدل و صدا", descEn: "Model roles the engine reports, and voice readiness.", descFa: "نقش‌های مدلی که موتور گزارش می‌دهد و آمادگی صدا." },
-  activity: { id: "activity", icon: "sessions", titleEn: "Activity", titleFa: "فعالیت", descEn: "Sessions, the live event stream and memory.", descFa: "نشست‌ها، جریان زندهٔ رویداد و حافظه." },
+  live: { id: "live", icon: "desktop", titleEn: "Live", titleFa: "دسکتاپ زنده", descEn: "Display/capture readiness and the pointer studio.", descFa: "آمادگی نمایش و ضبط و استودیوی اشاره‌گر." },
+  models: { id: "models", icon: "models", titleEn: "Models & Voice", titleFa: "مدل و صدا", descEn: "Config v3 routing, providers, credentials and voice topology.", descFa: "مسیریابی پیکربندی v3، ارائه‌دهنده‌ها، اعتبارنامه‌ها و توپولوژی صدا." },
+  activity: { id: "activity", icon: "sessions", titleEn: "Activity", titleFa: "فعالیت", descEn: "Session stop, one-shot recording and local command history.", descFa: "توقف نشست، ضبط تک‌مرحله‌ای و تاریخچهٔ محلی فرمان‌ها." },
   connect: { id: "connect", icon: "integrations", titleEn: "Connect", titleFa: "اتصال‌ها", descEn: "Coding-agent hosts and real engine commands.", descFa: "میزبان‌های عامل کدنویسی و فرمان‌های واقعی موتور." },
   system: { id: "system", icon: "settings", titleEn: "System", titleFa: "سیستم", descEn: "Safety, diagnostics, settings and about.", descFa: "ایمنی، عیب‌یابی، تنظیمات و درباره." },
 };

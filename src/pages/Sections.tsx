@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EngineEmpty, EmptyState, PageHead, Row, Switch, Tabs, checkLabel, checkTone, cx } from "../components/ui";
 import { EngineBadge } from "../components/shell";
-import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, controlEngineDaemon, controlEngineSession, readEngineTaskStatus, runEngineTask, stopEngineTask, openDynamicNotch, observeEngineDesktop, redact, redactValue, type ConnectHost } from "../engine/adapter";
+import { CONNECT_HOSTS, ENGINE_DOCS, ENGINE_RELEASES, ENGINE_REPO, GUI_VERSION, AUDIT_RELEASE, runEngineTask, stopEngineTask, openDynamicNotch, redact, redactValue, type ConnectHost } from "../engine/adapter";
 import { bytes, copyText, downloadText, formatClock, formatDateTime, formatDuration, safeFileStamp } from "../engine/format";
 import { Icon } from "../icons";
 import { ROUTE_META, tabParam, type Route } from "../routes";
@@ -11,7 +11,8 @@ import { ActivityDataControls } from "./ActivityDataControls";
 import { MemoryManagement } from "./MemoryManagement";
 import { VoiceManagement } from "./VoiceManagement";
 import { EngineRuntimeSettingsPanel } from "./EngineRuntimeSettings";
-import type { EngineCommandKind, EngineTaskStatus, EngineTaskOutcome, EngineSessionControlAction, EngineDaemonControlAction, EngineObservationResult } from "../engine/types";
+import type { EngineCommandKind, EngineTaskMode, EngineTaskOutcome } from "../engine/types";
+import { UnsupportedNotice } from "./Unsupported";
 
 function useTab(route: Route, fallback: string): [string, (id: string) => void] {
   const [tab, setTab] = useState(() => tabParam(window.location.hash) ?? fallback);
@@ -49,37 +50,13 @@ function RunList({ runs, limit }: { runs: RunRecord[]; limit?: number }) {
 export function Home() {
   const { t, connected, probe, probing, history, navigate, setOnboardingOpen, prefs, pushToast } = useApp();
   const [prompt, setPrompt] = useState("");
+  const [mode, setMode] = useState<EngineTaskMode>("run");
   const [busy, setBusy] = useState(false);
   const [stopPending, setStopPending] = useState(false);
   const [outcome, setOutcome] = useState<EngineTaskOutcome | null>(null);
-  const [sessionId, setSessionId] = useState("");
-  const [sessionStatus, setSessionStatus] = useState<EngineTaskStatus | null>(null);
+  const [resultMeta, setResultMeta] = useState("");
   const [resultText, setResultText] = useState("");
   const busyRef = useRef(false);
-
-  // Keep the Home session indicator synchronized while PromptWithReport is pending.
-  // Only Engine-reported states are shown; a transient status read leaves the last
-  // known state intact instead of inventing progress.
-  useEffect(() => {
-    if (!busy || !connected) return;
-    let disposed = false;
-    const pollSession = async () => {
-      try {
-        const status = await readEngineTaskStatus();
-        if (disposed) return;
-        setSessionId(status.sessionId);
-        if (status.state !== "ready") setSessionStatus(status);
-      } catch {
-        // The task response or the next poll will surface an actionable error.
-      }
-    };
-    void pollSession();
-    const interval = window.setInterval(() => { void pollSession(); }, 1200);
-    return () => {
-      disposed = true;
-      window.clearInterval(interval);
-    };
-  }, [busy, connected]);
 
   const openNotch = () => {
     void openDynamicNotch().catch((error) =>
@@ -101,17 +78,15 @@ export function Home() {
     setBusy(true);
     setStopPending(false);
     setOutcome(null);
-    setSessionId("");
-    setSessionStatus(null);
+    setResultMeta("");
     setResultText(t("The request is being sent to DeskDive Engine. Waiting for its response…",
       "درخواست در حال ارسال به موتور DeskDive است؛ منتظر پاسخ آن هستیم…"));
     try {
-      const result = await runEngineTask(text, prefs.enginePath);
+      const result = await runEngineTask(text, mode, prefs.enginePath);
       setOutcome(result.outcome);
-      setSessionId(result.sessionId);
-      const safeOutput = result.text ? redact(result.text).slice(0, 5000) : "";
-      const failure = result.failure ? redact(JSON.stringify(result.failure)).slice(0, 1800) : "";
-      setResultText(safeOutput || failure || ({
+      setResultMeta(`${result.mode} · ${result.topology} · ${result.turnsExecuted} turn(s) · ${result.effectsCount} effect(s)${result.dispositions.length ? ` (${result.dispositions.join(", ")})` : ""}`);
+      const safeOutput = redact(result.text || result.speech || "").slice(0, 5000);
+      setResultText(safeOutput || ({
         completed: t("Engine reported successful completion.", "موتور تکمیل موفق کار را گزارش کرد."),
         planned: t("Engine returned a plan; no completed action is claimed.", "موتور برنامه‌ای ارائه کرد؛ اجرای کار تأیید نشده است."),
         applied_unverified: t("Engine applied a change but could not verify its result.", "موتور تغییری اعمال کرد اما نتیجه را تأیید نکرد."),
@@ -120,7 +95,6 @@ export function Home() {
         stopped: t("Engine stopped the task.", "موتور کار را متوقف کرد."),
       } satisfies Record<EngineTaskOutcome, string>)[result.outcome]);
       setPrompt("");
-      void readEngineTaskStatus().then(setSessionStatus).catch(() => undefined);
     } catch (error) {
       setOutcome(null);
       const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 1800);
@@ -134,12 +108,14 @@ export function Home() {
   };
 
   const stopTask = async () => {
-    if (!busyRef.current || stopPending) return;
+    if (stopPending) return;
     setStopPending(true);
     try {
-      await stopEngineTask();
-      setResultText(t("Stop was sent to DeskDive Engine. Waiting for its final outcome…",
-        "درخواست توقف به موتور ارسال شد؛ منتظر نتیجهٔ نهایی هستیم…"));
+      const stop = await stopEngineTask(prefs.enginePath);
+      setResultText(stop.ipcConnected === false
+        ? t("No active Engine session answered; held inputs were released locally.", "هیچ نشست فعال موتوری پاسخ نداد؛ ورودی‌های نگه‌داشته به‌صورت محلی رها شدند.")
+        : t("Stop was sent to the Engine session; held inputs are released.", "توقف به نشست موتور ارسال شد؛ ورودی‌های نگه‌داشته رها می‌شوند."));
+      if (!busyRef.current) setStopPending(false);
     } catch (error) {
       const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 1200);
       setStopPending(false);
@@ -155,18 +131,6 @@ export function Home() {
     failed: t("Failed", "ناموفق"),
     stopped: t("Stopped", "متوقف شد"),
   };
-  const sessionLabel = sessionStatus
-    ? ({
-        ready: t("Ready", "آماده"),
-        listening: t("Listening", "در حال شنیدن"),
-        running: t("Running", "در حال اجرا"),
-        paused: t("Paused", "مکث‌شده"),
-        editing: t("Editing", "در حال ویرایش"),
-        reviewing: t("Reviewing", "در حال بررسی"),
-        terminated: t("Terminated", "پایان‌یافته"),
-      } satisfies Record<EngineTaskStatus["state"], string>)[sessionStatus.state]
-    : t("Not queried", "هنوز بررسی نشده");
-
   return (
     <section className="page workspace-home">
       <header className="workspace-home-heading">
@@ -201,18 +165,26 @@ export function Home() {
               placeholder={t("Describe the task you want the Engine to perform…",
                 "کاری را که می‌خواهی موتور انجام دهد توضیح بده…")}
               rows={5}
-              maxLength={262144}
+              maxLength={8192}
               disabled={busy}
             />
             <div className="workspace-task-form-footer">
-              <small>{t("Sent to the local Engine. Its own HUD and approval rules remain in control.",
-                "درخواست به موتور محلی ارسال می‌شود؛ HUD و قوانین تأیید خود موتور برقرار می‌مانند.")}</small>
+              <small>{t("Engine v0.6 takes the prompt as a CLI argument, so it is visible in the local process list while the task runs. Do not paste secrets into a task. Boundaries in config v3 and instant physical takeover remain in control.",
+                "موتور v0.6 درخواست را به‌صورت آرگومان فرمان می‌گیرد، پس هنگام اجرا در فهرست فرایندهای محلی دیده می‌شود. رازها را در متن کار نگذارید. مرزهای پیکربندی v3 و توقف فیزیکی فوری برقرار می‌مانند.")}</small>
+              <label>
+                <span className="sr-only">{t("Task mode", "حالت کار")}</span>
+                <select value={mode} onChange={(event) => setMode(event.target.value as EngineTaskMode)} disabled={busy} aria-label={t("Task mode", "حالت کار")}>
+                  <option value="run">{t("Run — act on the desktop", "اجرا — اقدام روی دسکتاپ")}</option>
+                  <option value="plan">{t("Plan — observe only, no input", "برنامه — فقط مشاهده، بدون ورودی")}</option>
+                  <option value="guide">{t("Guide — overlays only, no input", "راهنما — فقط پوشش، بدون ورودی")}</option>
+                </select>
+              </label>
               <div>
                 <button type="button" className="btn btn-small btn-ghost" onClick={openNotch}>
                   <Icon name="panelRight" size={15}/>{t("Open global Notch", "بازکردن نوار سراسری")}
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={!prompt.trim() || busy || !connected}>
-                  <Icon name="send" size={16}/>{busy ? t("Waiting for Engine…", "در انتظار موتور…") : t("Run task", "اجرای کار")}
+                  <Icon name="send" size={16}/>{busy ? t("Waiting for Engine…", "در انتظار موتور…") : t("Send task", "ارسال کار")}
                 </button>
               </div>
             </div>
@@ -223,11 +195,10 @@ export function Home() {
               <div className="workspace-task-result-head">
                 <strong>{t("Engine response", "پاسخ موتور")}</strong>
                 {busy
-                  ? <Badge tone="warning">{sessionLabel === t("Not queried", "هنوز بررسی نشده")
-                    ? t("Awaiting Engine", "در انتظار موتور") : sessionLabel}</Badge>
+                  ? <Badge tone="warning">{t("Awaiting Engine", "در انتظار موتور")}</Badge>
                   : outcome && <Badge tone={outcome === "completed" ? "success" : outcome === "failed" ? "error" : "warning"}>{outcomeLabel[outcome]}</Badge>}
               </div>
-              {sessionId && <code dir="ltr" className="workspace-session-id">{sessionId}</code>}
+              {resultMeta && <code dir="ltr" className="workspace-session-id">{resultMeta}</code>}
               {resultText && <p dir="auto">{resultText}</p>}
               {busy && (
                 <button type="button" className="btn btn-small btn-danger" disabled={stopPending} onClick={() => void stopTask()}>
@@ -250,7 +221,7 @@ export function Home() {
             <p>{probing && !probe
               ? t("Probing the local Engine; no state is assumed yet.", "در حال بررسی موتور محلی؛ هنوز وضعیتی فرض نشده است.")
               : connected
-                ? t("The pinned local Engine answered. Daemon/session state is reported separately by the Engine.", "موتور محلیِ پین‌شده پاسخ داد؛ وضعیت Daemon و نشست را خود موتور جداگانه گزارش می‌کند.")
+                ? t("The pinned local Engine answered. Tasks run one-shot against config v3; there is no daemon in Engine v0.6.", "موتور محلیِ پین‌شده پاسخ داد. کارها به‌صورت تک‌مرحله‌ای با پیکربندی v3 اجرا می‌شوند؛ در موتور v0.6 دیمنی وجود ندارد.")
                 : (probe?.message ?? t("Complete setup to connect the local Engine.", "برای اتصال موتور محلی، راه‌اندازی را کامل کنید."))}</p>
             {probe?.version && <code dir="ltr">{probe.version}</code>}
             {!connected && !probing && <button className="btn btn-small" onClick={() => setOnboardingOpen(true)}>{t("Setup engine", "راه‌اندازی موتور")}</button>}
@@ -258,15 +229,15 @@ export function Home() {
 
           <section className="workspace-context-card">
             <div className="workspace-context-card-heading">
-              <span className="workspace-eyebrow">{t("SESSION", "نشست")}</span>
-              <Icon name="monitoring" size={17}/>
+              <span className="workspace-eyebrow">{t("STOP", "توقف")}</span>
+              <Icon name="stop" size={17}/>
             </div>
-            <strong>{sessionLabel}</strong>
-            <p>{sessionStatus?.pauseCause
-              ? t("Pause reason: ", "علت مکث: ") + sessionStatus.pauseCause
-              : sessionStatus
-                ? t("Status reported by the Engine during the latest task.", "وضعیتی که موتور در جریان آخرین کار گزارش کرده است.")
-                : t("Session status is queried when a task is running; no idle state is assumed.", "وضعیت نشست هنگام اجرای کار از موتور پرسیده می‌شود؛ در حالت بیکار چیزی حدس زده نمی‌شود.")}</p>
+            <strong>{t("Instant takeover", "کنترل فوری")}</strong>
+            <p>{t("Moving your mouse or pressing a key stops automation immediately. This button sends deskdive stop to any active Engine session and releases held inputs.",
+              "حرکت موس یا فشردن کلید، خودکارسازی را بلافاصله متوقف می‌کند. این دکمه deskdive stop را به نشست فعال موتور می‌فرستد و ورودی‌های نگه‌داشته را رها می‌کند.")}</p>
+            <button type="button" className="btn btn-small btn-danger" disabled={stopPending || !connected} onClick={() => void stopTask()}>
+              {stopPending ? t("Stop requested…", "درخواست توقف…") : t("Stop Engine session", "توقف نشست موتور")}
+            </button>
           </section>
 
           <section className="workspace-context-card workspace-notch-card">
@@ -401,32 +372,10 @@ function PointerStudio() {
 }
 
 export function Live() {
-  const { t, connected, facts, doctorAt, runKind, prefs, pushToast } = useApp();
+  const { t, connected, facts, doctorAt, runKind } = useApp();
   const [tab, setTab] = useTab("live", "desktop");
   const meta = head("live");
   const [busy, setBusy] = useState(false);
-  const [observation, setObservation] = useState<EngineObservationResult | null>(null);
-  const [selectedMonitor, setSelectedMonitor] = useState("all");
-  const [captureError, setCaptureError] = useState("");
-
-  const capture = async () => {
-    if (busy || !connected) return;
-    setBusy(true);
-    setCaptureError("");
-    try {
-      const result = await observeEngineDesktop(selectedMonitor === "all" ? null : selectedMonitor, prefs.enginePath);
-      setObservation(result);
-      if (selectedMonitor !== "all" && !result.monitors.some((monitor) => monitor.id === selectedMonitor)) {
-        setSelectedMonitor("all");
-      }
-    } catch (error) {
-      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 900);
-      setCaptureError(message);
-      pushToast("error", t("Desktop capture failed", "گرفتن تصویر دسکتاپ ناموفق بود"), message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <section className="page live-workspace">
@@ -437,73 +386,17 @@ export function Live() {
       ]} />
       {tab === "pointer" ? <PointerStudio /> : !connected ? <EngineEmpty /> : (
         <div className="live-observation-stack">
-          <div className="live-observation-toolbar">
-            <div>
-              <span className="workspace-eyebrow">{t("ENGINE OBSERVATION", "مشاهدهٔ موتور")}</span>
-              <strong>{t("Desktop snapshot", "تصویر لحظه‌ای دسکتاپ")}</strong>
-              <small>{t("Capture is explicit and one-shot. No background screen recording is started.",
-                "گرفتن تصویر با درخواست صریح و تک‌مرحله‌ای انجام می‌شود؛ ضبط پنهان یا پس‌زمینه‌ای شروع نمی‌شود.")}</small>
-            </div>
-            <div className="live-observation-actions">
-              <label>
-                <span>{t("Display", "نمایشگر")}</span>
-                <select value={selectedMonitor} onChange={(event) => setSelectedMonitor(event.target.value)} disabled={busy}>
-                  <option value="all">{t("Entire desktop", "تمام دسکتاپ")}</option>
-                  {observation?.monitors.map((monitor) => (
-                    <option key={monitor.id} value={monitor.id}>
-                      {monitor.primary ? t("Primary · ", "اصلی · ") : ""}{monitor.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="btn btn-primary" disabled={busy}
-                onClick={() => void capture()}>
-                <Icon name="monitor" size={15}/>
-                {busy ? t("Capturing…", "در حال دریافت تصویر…") : t("Capture desktop", "گرفتن تصویر دسکتاپ")}
-              </button>
-            </div>
-          </div>
-
-          {captureError && <p className="note note-error" dir="auto">{captureError}</p>}
-
-          {observation ? (
-            <>
-              <figure className="live-observation-frame">
-                <img src={observation.imageDataUrl}
-                  alt={t("Screen image captured by DeskDive Engine", "تصویر صفحه که موتور DeskDive ثبت کرده است")}
-                  draggable={false}/>
-                <figcaption>
-                  <span>{t("Observation", "مشاهده")} #{observation.observationId}</span>
-                  <span dir="ltr">{observation.bounds.width} × {observation.bounds.height}</span>
-                  <span>{new Date(observation.capturedAtMs).toLocaleTimeString()}</span>
-                </figcaption>
-              </figure>
-              <div className="live-observation-meta">
-                <div><small>{t("DISPLAYS", "نمایشگرها")}</small><strong>{observation.monitors.length}</strong></div>
-                <div><small>{t("CAPTURE TIME", "زمان دریافت")}</small><strong>{formatDuration(observation.durationMs)}</strong></div>
-                <div><small>{t("POINTER", "اشاره‌گر")}</small><strong>{observation.pointer
-                  ? `${Math.round(observation.pointer.point.x * 100)}%, ${Math.round(observation.pointer.point.y * 100)}%`
-                  : t("Outside frame", "خارج از قاب")}</strong></div>
-                <div><small>{t("ACTIVE APP", "برنامهٔ فعال")}</small><strong>{observation.activeWindow?.app || "—"}</strong></div>
-              </div>
-            </>
-          ) : (
-            <div className="live-observation-empty">
-              <Icon name="monitor" size={28}/>
-              <strong>{t("No snapshot captured yet", "هنوز تصویری دریافت نشده است")}</strong>
-              <p>{t("Choose a display and capture a single frame from the Engine. The image stays in this view and is not added to Desktop history.",
-                "نمایشگری را انتخاب و یک قاب را از موتور دریافت کنید. تصویر فقط در همین نما نگه داشته می‌شود و به تاریخچهٔ Desktop افزوده نمی‌شود.")}</p>
-              <button className="btn btn-primary" disabled={busy} onClick={() => void capture()}>
-                <Icon name="eye" size={15}/>{t("Capture first frame", "دریافت اولین تصویر")}
-              </button>
-            </div>
-          )}
-
+          <UnsupportedNotice
+            titleEn="No desktop snapshot in Engine v0.6 Desktop bridge"
+            titleFa="تصویر دسکتاپ در پل Desktop موتور v0.6 نیست"
+            bodyEn="Engine v0.6.0-rc1 removed the local IPC observation Desktop used for snapshots. Observation still exists inside Engine sessions and as the MCP desktop_observe tool for connected coding agents, but Desktop does not spawn a general MCP session of its own, so it cannot show a live frame here. Use Activity → Sessions to record a one-shot MP4 instead. Capture readiness below is what doctor actually probed."
+            bodyFa="موتور v0.6.0-rc1 مشاهدهٔ IPC محلی را که Desktop برای تصویر لحظه‌ای استفاده می‌کرد حذف کرده است. مشاهده همچنان داخل نشست‌های موتور و به‌صورت ابزار MCP با نام desktop_observe برای عامل‌های کدنویسی متصل وجود دارد، اما Desktop نشست عمومی MCP خودش را اجرا نمی‌کند، پس نمی‌تواند اینجا قاب زنده نشان دهد. به‌جای آن از «فعالیت ← نشست‌ها» ضبط تک‌مرحله‌ای MP4 بگیرید. آمادگی ضبط در ادامه همان چیزی است که doctor واقعاً آزموده است."
+          />
           <section className="live-health-panel">
             <div className="live-health-heading">
               <div>
                 <span className="workspace-eyebrow">{t("ENGINE HEALTH", "سلامت موتور")}</span>
-                <strong>{t("Capture and control capabilities", "قابلیت‌های ضبط و کنترل")}</strong>
+                <strong>{t("Display and capture readiness", "آمادگی نمایش و ضبط")}</strong>
               </div>
               <button className="btn btn-small" disabled={busy} onClick={async () => {
                 setBusy(true);
@@ -515,12 +408,10 @@ export function Live() {
             </div>
             <div className="list">
               {([
-                ["monitor", t("Screen capture", "ضبط صفحه"), facts.capture],
-                ["pointer", t("Input injection", "تزریق ورودی"), facts.inputInjection],
-                ["keyboard", t("Input monitoring", "پایش ورودی"), facts.inputMonitor],
-                ["eye", t("HUD overlay", "پوشش HUD"), facts.hud],
-                ["power", t("Daemon", "دیمن"), facts.daemon],
-                ["link", "IPC", facts.ipc],
+                ["monitor", t("Graphical display", "نمایش گرافیکی"), facts.display],
+                ["eye", t("Screen capture probe", "آزمون ضبط صفحه"), facts.capture],
+                ["wave", t("Audio", "صدا"), facts.audio],
+                ["terminal", "ffmpeg", facts.ffmpeg],
               ] as const).map(([icon, label, fact]) => (
                 <Row key={label} icon={icon} title={label} detail={<span dir="auto">{fact.detail}</span>}
                   end={<Badge tone={checkTone(fact.state)}>{checkLabel(fact.state, t("en", "fa") === "fa" ? "fa" : "en")}</Badge>} />
@@ -535,14 +426,6 @@ export function Live() {
 }
 
 /* ------------------------------ Models & Voice ----------------------------- */
-const ROLE_LABELS: Record<string, [string, string]> = {
-  brain: ["Brain — plans and decides", "مغز — برنامه‌ریزی و تصمیم‌گیری"],
-  decide: ["Decide — selects the next action", "تصمیم — انتخاب اقدام بعدی"],
-  motor: ["Motor — moves and clicks", "حرکت — جابه‌جا می‌شود و کلیک می‌کند"],
-  verify: ["Verify — checks the result", "تأیید — نتیجه را بررسی می‌کند"],
-  speech: ["Speech — voice in and out", "گفتار — صدای ورودی و خروجی"],
-};
-
 export function ModelsVoice() {
   const { t, lang, connected, facts, runKind } = useApp();
   const [tab, setTab] = useTab("models", "models");
@@ -553,37 +436,28 @@ export function ModelsVoice() {
     <section className="page">
       <PageHead title={t(meta.titleEn, meta.titleFa)} desc={t(meta.descEn, meta.descFa)} actions={<EngineBadge />} />
       <Tabs active={tab} onChange={setTab} tabs={[
-        { id: "models", en: "Roles", fa: "نقش‌ها" },
+        { id: "models", en: "Routing", fa: "مسیریابی" },
         { id: "providers", en: "Providers", fa: "ارائه‌دهندگان" },
         { id: "credentials", en: "Credentials", fa: "اعتبارنامه‌ها" },
         { id: "voice", en: "Voice", fa: "صدا" },
       ]} />
       {tab === "providers" ? <ProviderManagement /> : tab === "credentials" ? <CredentialManagement /> : tab === "voice" ? (
         <VoiceManagement />
-      ) : !connected ? <EngineEmpty /> : facts.roles.length === 0 ? (
-        <EmptyState title={t("No model roles reported", "هیچ نقش مدلی گزارش نشد")}
-          body={t("The doctor report contained no model roles. Configure a local Ollama model or an API key through the engine, then refresh.",
-            "گزارش doctor هیچ نقش مدلی نداشت. مدل محلی اولما یا کلید API را از مسیر موتور تنظیم کنید و تازه‌سازی کنید.")}
-          action={<button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor_auth"); setBusy(false); }}>
-            {t("Run doctor --auth", "اجرای doctor --auth")}</button>} />
-      ) : (
+      ) : !connected ? <EngineEmpty /> : (
         <div>
           <div className="list">
-            {facts.roles.map((role) => {
-              const label = ROLE_LABELS[role.role.toLowerCase()];
-              return (
-                <Row key={role.role} icon="models"
-                  title={label ? t(label[0], label[1]) : role.role}
-                  detail={<span className="mono" dir="ltr">{role.provider} · {role.model}{role.endpoint !== "—" ? ` · ${role.endpoint}` : ""}</span>}
-                  end={<Badge tone={checkTone(role.state)}>{checkLabel(role.state, lang)}</Badge>} />
-              );
-            })}
+            <Row icon="models" title={t("Config v3", "پیکربندی v3")}
+              detail={<span dir="auto">{facts.config.detail}</span>}
+              end={<Badge tone={checkTone(facts.config.state)}>{checkLabel(facts.config.state, lang)}</Badge>} />
+            <Row icon="lock" title={t("Credentials", "اعتبارنامه‌ها")}
+              detail={<span dir="auto">{facts.credentials.detail}</span>}
+              end={<Badge tone={checkTone(facts.credentials.state)}>{checkLabel(facts.credentials.state, lang)}</Badge>} />
           </div>
-          <p className="hint">{t("Provider routing and credentials are managed through the Engine-backed tabs; this list shows the doctor report.",
-            "مسیر ارائه‌دهنده‌ها و اعتبارنامه‌ها از تب‌های متصل به موتور مدیریت می‌شوند؛ این فهرست گزارش doctor را نشان می‌دهد.")}</p>
+          <p className="hint">{t("Engine v0.6 routes by topology in deskdive.toml version = 3: brain_only (one HTTP vision model), split (brain + actor), full_duplex (realtime voice/vision) or hybrid. Doctor reports config and credential presence only — it does not list providers, models or roles, so Desktop does not invent a role table.",
+            "موتور v0.6 در deskdive.toml با version = 3 بر اساس توپولوژی مسیریابی می‌کند: brain_only (یک مدل بینایی HTTP)، split (مغز + عامل)، full_duplex (صدا/بینایی بلادرنگ) یا hybrid. گزارش doctor فقط وضعیت پیکربندی و حاضر بودن اعتبارنامه را می‌گوید و ارائه‌دهنده، مدل یا نقش فهرست نمی‌کند؛ پس Desktop جدول نقش جعل نمی‌کند.")}</p>
           <div className="btn-row">
             <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await runKind("doctor_auth"); setBusy(false); }}>
-              <Icon name="refresh" size={15} />{t("Test connections (doctor --auth)", "تست اتصال‌ها (doctor --auth)")}
+              <Icon name="refresh" size={15} />{t("Check config & credentials (doctor --auth)", "بررسی پیکربندی و اعتبارنامه (doctor --auth)")}
             </button>
           </div>
         </div>
@@ -597,212 +471,66 @@ export function ModelsVoice() {
 
 function SessionControls() {
   const { t, bridge, connected, prefs, askConfirm, pushToast } = useApp();
-  const [status, setStatus] = useState<EngineTaskStatus | null>(null);
-  const [statusError, setStatusError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [daemonLogs, setDaemonLogs] = useState("");
-  const [lastAction, setLastAction] = useState("");
+  const [lastStop, setLastStop] = useState("");
 
-  const refresh = async (quiet = false) => {
-    if (!bridge || !connected) {
-      setStatus(null);
-      setStatusError(t("Desktop Engine bridge is unavailable.", "پل ارتباطی موتور دسکتاپ در دسترس نیست."));
-      return;
-    }
-    try {
-      const next = await readEngineTaskStatus();
-      setStatus(next);
-      setStatusError("");
-    } catch (error) {
-      // A transient poll failure must not erase the last Engine-reported
-      // state; mark it stale instead of inventing "unavailable".
-      if (!quiet) {
-        setStatus(null);
-        setStatusError(redact(error instanceof Error ? error.message : String(error)).slice(0, 360));
-      } else {
-        setStatusError(t("Status refresh failed; showing the last Engine-reported state.", "تازه‌سازی وضعیت ناموفق بود؛ آخرین وضعیت گزارش‌شدهٔ موتور نمایش داده می‌شود."));
-      }
-    }
-  };
-
-  useEffect(() => {
-    void refresh();
-    if (!bridge || !connected) return;
-    const timer = window.setInterval(() => { void refresh(true); }, 2500);
-    return () => window.clearInterval(timer);
-    // The timer is scoped to the mounted Session tab.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, connected]);
-
-  const daemonAction = async (action: EngineDaemonControlAction) => {
+  const stop = () => {
     if (loading) return;
-    if (action === "stop") {
-      askConfirm({
-        title: t("Stop DeskDive daemon?", "Daemon دسک‌دایو متوقف شود؟"),
-        body: t("This stops the resident Engine process and can interrupt an active session. The Engine remains responsible for releasing held input safely.",
-          "این کار فرایند دائمی موتور را متوقف می‌کند و ممکن است نشست فعال را قطع کند. آزادسازی امن ورودی‌ها همچنان بر عهدهٔ موتور است."),
-        confirmLabel: t("Stop daemon", "توقف Daemon"),
-        cancelLabel: t("Cancel", "انصراف"),
-        onConfirm: () => runDaemon("stop"),
-      });
-      return;
-    }
-    await runDaemon(action);
+    askConfirm({
+      title: t("Stop active Engine session?", "نشست فعال موتور متوقف شود؟"),
+      body: t("This runs deskdive stop: an active session is halted over local IPC and held inputs are released. If no session answers, the Engine still releases local inputs. Moving your mouse or pressing a key also takes over instantly.",
+        "این کار deskdive stop را اجرا می‌کند: نشست فعال از طریق IPC محلی متوقف و ورودی‌های نگه‌داشته رها می‌شوند. اگر نشستی پاسخ ندهد، موتور همچنان ورودی‌های محلی را رها می‌کند. حرکت موس یا فشردن کلید هم بلافاصله کنترل را برمی‌گرداند."),
+      confirmLabel: t("Stop session", "توقف نشست"),
+      cancelLabel: t("Cancel", "انصراف"),
+      onConfirm: async () => {
+        setLoading(true);
+        try {
+          const result = await stopEngineTask(prefs.enginePath);
+          const message = result.ipcConnected === false
+            ? t("No active session answered; held inputs released locally.", "نشست فعالی پاسخ نداد؛ ورودی‌های نگه‌داشته به‌صورت محلی رها شدند.")
+            : t("Engine session stopped; held inputs released.", "نشست موتور متوقف شد؛ ورودی‌های نگه‌داشته رها شدند.");
+          setLastStop(message + (result.heldAfter !== null ? ` held_after=${result.heldAfter}` : ""));
+          pushToast(result.ok ? "success" : "error", message);
+        } catch (error) {
+          const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
+          setLastStop(message);
+          pushToast("error", t("Stop failed", "توقف ناموفق بود"), message);
+        } finally {
+          setLoading(false);
+        }
+      },
+    });
   };
 
-  const runDaemon = async (action: EngineDaemonControlAction) => {
-    setLoading(true);
-    setLastAction(action);
-    try {
-      const result = await controlEngineDaemon(action, prefs.enginePath);
-      if (action === "logs") setDaemonLogs(redact(result.output).slice(-6000));
-      if (result.status) setStatus(result.status);
-      if (action === "stop") setStatus(null);
-      setStatusError("");
-      pushToast("success",
-        action === "start" ? t("Daemon ready", "Daemon آماده است")
-          : action === "stop" ? t("Daemon stopped", "Daemon متوقف شد")
-          : action === "logs" ? t("Daemon logs loaded", "گزارش Daemon دریافت شد")
-          : t("Daemon reachable", "Daemon در دسترس است"),
-        t("The Engine returned a successful response.", "موتور پاسخ موفق برگرداند."));
-      if (action === "status") await refresh(true);
-    } catch (error) {
-      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
-      setStatusError(message);
-      pushToast("error", t("Daemon action failed", "عملیات Daemon ناموفق بود"), message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const sessionAction = async (action: EngineSessionControlAction | "stop") => {
-    if (loading) return;
-    if (action === "reset") {
-      askConfirm({
-        title: t("Reset Engine session?", "نشست موتور بازنشانی شود؟"),
-        body: t("Reset clears the current session state. The Engine will apply its own safety and cleanup rules.",
-          "بازنشانی وضعیت نشست فعلی را پاک می‌کند. موتور قوانین ایمنی و پاک‌سازی خودش را اجرا می‌کند."),
-        confirmLabel: t("Reset session", "بازنشانی نشست"),
-        cancelLabel: t("Cancel", "انصراف"),
-        onConfirm: () => runSessionAction(action),
-      });
-      return;
-    }
-    if (action === "stop") {
-      askConfirm({
-        title: t("Stop active Engine operation?", "عملیات فعال موتور متوقف شود؟"),
-        body: t("This sends Stop to the Engine. It does not bypass its local confirmation or physical takeover rules.",
-          "این فرمان Stop را به موتور می‌فرستد و قوانین تأیید محلی یا کنترل فیزیکی آن را دور نمی‌زند."),
-        confirmLabel: t("Stop session", "توقف نشست"),
-        cancelLabel: t("Cancel", "انصراف"),
-        onConfirm: () => runSessionAction(action),
-      });
-      return;
-    }
-    await runSessionAction(action);
-  };
-
-  const runSessionAction = async (action: EngineSessionControlAction | "stop") => {
-    setLoading(true);
-    setLastAction(action);
-    try {
-      if (action === "stop") await stopEngineTask();
-      else await controlEngineSession(action);
-      await refresh(true);
-      pushToast("success", t("Session command accepted", "فرمان نشست پذیرفته شد"),
-        t("The Engine accepted the request. Its status remains authoritative.", "موتور درخواست را پذیرفت؛ وضعیت نهایی را خود موتور تعیین می‌کند."));
-    } catch (error) {
-      const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
-      setStatusError(message);
-      pushToast("error", t("Session command failed", "فرمان نشست ناموفق بود"), message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const sessionLabel = (state: EngineTaskStatus["state"]) => ({
-    ready: t("Ready", "آماده"),
-    listening: t("Listening", "در حال گوش‌دادن"),
-    running: t("Running", "در حال اجرا"),
-    paused: t("Paused", "مکث"),
-    editing: t("Editing", "در حال ویرایش"),
-    reviewing: t("Reviewing", "در حال بررسی"),
-    terminated: t("Terminated", "پایان‌یافته"),
-  }[state]);
-
-  const active = status && ["running", "listening", "editing", "reviewing"].includes(status.state);
   return (
     <div className="session-controls">
       <div className="session-controls-head">
         <div>
           <strong>{t("Engine session", "نشست موتور")}</strong>
-          <p>{t("Live status and control from the pinned Engine.", "وضعیت زنده و کنترل از طریق موتور پین‌شده.")}</p>
+          <p>{t("Engine v0.6 has no daemon and no pause/resume/reset or live status API for Desktop. Sessions start one-shot (task, agent or MCP) and stop instantly on physical takeover or deskdive stop.",
+            "موتور v0.6 دیمن ندارد و برای Desktop API مکث/ادامه/بازنشانی یا وضعیت زنده ندارد. نشست‌ها تک‌مرحله‌ای شروع می‌شوند (کار، عامل یا MCP) و با کنترل فیزیکی یا deskdive stop بلافاصله متوقف می‌شوند.")}</p>
         </div>
         <div className="session-controls-status">
-          {status ? <Badge tone={status.state === "running" || status.state === "listening" ? "success" : status.state === "paused" ? "warning" : "neutral"}>
-            {sessionLabel(status.state)}
-          </Badge> : <Badge tone="neutral">{t("Unavailable", "در دسترس نیست")}</Badge>}
-          <button className="btn btn-ghost btn-small" onClick={() => void refresh()} disabled={loading}>
-            {t("Refresh", "به‌روزرسانی")}
-          </button>
+          <Badge tone={connected ? "success" : "neutral"}>
+            {connected ? t("Engine found", "موتور پیدا شد") : t("Unavailable", "در دسترس نیست")}
+          </Badge>
         </div>
       </div>
-      {status?.sessionId && <p className="session-controls-meta mono" dir="ltr">{status.sessionId}</p>}
-      {status?.pauseCause && <p className="note note-warning" dir="auto">
-        {t("Engine pause reason: ", "علت مکث موتور: ")}{status.pauseCause}
-      </p>}
-      {statusError && <p className="note note-error" dir="auto">{statusError}</p>}
+      {lastStop && <p className="note" dir="auto">{lastStop}</p>}
       <div className="btn-row session-controls-actions">
-        <button className="btn btn-primary" onClick={() => void daemonAction("start")} disabled={loading || !bridge}>
-          {t("Start daemon", "شروع Daemon")}
-        </button>
-        <button className="btn" onClick={() => void daemonAction("status")} disabled={loading || !bridge}>
-          {t("Daemon status", "وضعیت Daemon")}
-        </button>
-        <button className="btn" onClick={() => void daemonAction("logs")} disabled={loading || !bridge}>
-          {t("Daemon logs", "گزارش Daemon")}
-        </button>
-        <button className="btn btn-ghost" onClick={() => void daemonAction("stop")} disabled={loading || !bridge}>
-          {t("Stop daemon", "توقف Daemon")}
+        <button className="btn btn-danger" onClick={stop} disabled={loading || !bridge || !connected}>
+          <Icon name="stop" size={14} />
+          {loading ? t("Stopping…", "در حال توقف…") : t("Stop Engine session", "توقف نشست موتور")}
         </button>
       </div>
-      <div className="btn-row session-controls-actions">
-        <button className="btn" onClick={() => void sessionAction("pause")} disabled={loading || !active}>
-          {t("Pause", "مکث")}
-        </button>
-        <button className="btn" onClick={() => void sessionAction("resume")} disabled={loading || status?.state !== "paused"}>
-          {t("Resume", "ادامه")}
-        </button>
-        <button className="btn btn-ghost" onClick={() => void sessionAction("stop")} disabled={loading || !active}>
-          {t("Stop session", "توقف نشست")}
-        </button>
-        <button className="btn btn-ghost" onClick={() => void sessionAction("reset")} disabled={loading || !status}>
-          {t("Reset session", "بازنشانی نشست")}
-        </button>
-      </div>
-      {daemonLogs && (
-        <pre className="session-daemon-logs" dir="auto">{daemonLogs}</pre>
-      )}
-      {(loading || lastAction) && <span className="sr-only" aria-live="polite">
-        {loading ? t("Working…", "در حال انجام…") : t("Last action: ", "آخرین عملیات: ") + lastAction}
-      </span>}
     </div>
   );
 }
 
 export function Activity() {
-  const { t, lang, connected, history, events, streamState, streamError, toggleStream, clearEvents, pushToast } = useApp();
+  const { t, history } = useApp();
   const [tab, setTab] = useTab("activity", "sessions");
-  const [filter, setFilter] = useState("");
   const meta = head("activity");
-  const shown = useMemo(() => events.filter((e) =>
-    !filter || `${e.category} ${e.title} ${e.detail}`.toLowerCase().includes(filter.toLowerCase())), [events, filter]);
-
-  const exportEvents = () => {
-    const text = shown.map((e) => redact(e.raw)).join("\n");
-    downloadText(`deskdive-events-${safeFileStamp()}.jsonl`, text, "application/x-ndjson;charset=utf-8");
-    pushToast("success", t("Redacted events exported", "رویدادهای پاک‌سازی‌شده بیرون داده شد"), `${shown.length}`);
-  };
 
   return (
     <section className="page">
@@ -814,40 +542,12 @@ export function Activity() {
       ]} />
       {tab === "sessions" && <><SessionControls /><ActivityDataControls /><RunList runs={history} /></>}
       {tab === "monitoring" && (
-        <div>
-          <div className="btn-row">
-            <button className={cx("btn", streamState !== "running" && "btn-primary")} onClick={() => void toggleStream()}>
-              <Icon name={streamState === "running" ? "stop" : "play"} size={15} />
-              {streamState === "running" ? t("Stop stream", "توقف جریان") : t("Start stream", "شروع جریان")}
-            </button>
-            <input className="input input-inline" value={filter} onChange={(e) => setFilter(e.target.value)}
-              placeholder={t("Filter events…", "فیلتر رویدادها…")} aria-label={t("Filter events", "فیلتر رویدادها")} />
-            <button className="btn" onClick={exportEvents} disabled={!shown.length}>
-              <Icon name="download" size={15} />{t("Export redacted", "خروجی پاک‌سازی‌شده")}
-            </button>
-            <button className="btn btn-ghost" onClick={clearEvents} disabled={!events.length}>{t("Clear", "پاک‌کردن")}</button>
-            <Badge tone={streamState === "running" ? "success" : streamState === "error" ? "error" : "neutral"}>
-              {streamState === "running" ? t("Streaming", "در حال پخش") : streamState === "error" ? t("Stream error", "خطای جریان") : t("Idle", "بیکار")}
-            </Badge>
-          </div>
-          {streamError && <p className="note note-error" dir="auto">{streamError}</p>}
-          {!connected && streamState !== "running"
-            ? <EngineEmpty what={t("The live event stream comes from the engine. Connect it to see real events here — nothing is simulated.",
-                "جریان زندهٔ رویداد از موتور می‌آید. وصلش کنید تا رویداد واقعی ببینید — چیزی شبیه‌سازی نمی‌شود.")} />
-            : shown.length === 0
-              ? <EmptyState title={t("No events yet", "هنوز رویدادی نیست")} body={t("Start the stream and use DeskDive; events will land here.", "جریان را شروع کنید و از دسک‌دایو استفاده کنید؛ رویدادها اینجا می‌آید.")} />
-              : (
-                <div className="list">
-                  {shown.map((event) => (
-                    <Row key={event.id} icon="monitoring"
-                      title={<span dir="auto">{event.title}</span>}
-                      detail={<><span className="mono" dir="ltr">{formatClock(event.at, true)} · {event.category}</span>{" — "}<span dir="auto">{event.detail}</span></>}
-                      end={<Badge tone={event.level === "error" ? "error" : event.level === "warn" ? "warning" : "neutral"}>{event.level}</Badge>} />
-                  ))}
-                </div>
-              )}
-          <span className="sr-only">{lang}</span>
-        </div>
+        <UnsupportedNotice
+          titleEn="No event stream in Engine v0.6"
+          titleFa="جریان رویداد در موتور v0.6 نیست"
+          bodyEn="Engine v0.6.0-rc1 removed the events command and the session-event IPC Desktop streamed. There is no supported live event feed to show, so Desktop does not simulate one. Commands run from this window are listed under Sessions."
+          bodyFa="موتور v0.6.0-rc1 فرمان events و IPC رویداد نشست را که Desktop پخش می‌کرد حذف کرده است. خوراک زندهٔ رویداد پشتیبانی‌شده‌ای برای نمایش وجود ندارد، پس Desktop آن را شبیه‌سازی نمی‌کند. فرمان‌های اجراشده از این پنجره زیر «نشست‌ها» فهرست شده‌اند."
+        />
       )}
       {tab === "memory" && <MemoryManagement />}
     </section>
@@ -858,6 +558,7 @@ export function Activity() {
 const HOST_LABELS: Record<ConnectHost, [string, string]> = {
   "claude-code": ["Claude Code", "Claude Code"],
   codex: ["Codex", "Codex"],
+  "gemini-cli": ["Gemini CLI", "Gemini CLI"],
   opencode: ["OpenCode", "OpenCode"],
   cursor: ["Cursor", "Cursor"],
   antigravity: ["Antigravity", "Antigravity"],
@@ -869,6 +570,8 @@ const ENGINE_COMMANDS: Array<{ kind: EngineCommandKind; en: string; fa: string }
   { kind: "doctor", en: "Doctor report", fa: "گزارش doctor" },
   { kind: "doctor_auth", en: "Doctor with auth", fa: "doctor با احراز هویت" },
   { kind: "self_check", en: "Offline self-check", fa: "خودآزمایی آفلاین" },
+  { kind: "stop", en: "Stop Engine session", fa: "توقف نشست موتور" },
+  { kind: "mcp_config", en: "Print MCP config", fa: "چاپ پیکربندی MCP" },
 ];
 
 export function Connect() {
@@ -909,8 +612,8 @@ export function Connect() {
         <div>
           {!connected && <p className="note">{t("Engine not connected — connecting a host needs the installed desktop app with a working engine.",
             "موتور وصل نیست — اتصال میزبان به برنامهٔ دسکتاپ نصب‌شده با موتور سالم نیاز دارد.")}</p>}
-          <p className="note">{t("Registration status is unknown: Engine v0.5.2 has no host-status read API, so Desktop cannot verify current registration after a restart. Badges below show only the last operation run from this window. MCP tool discovery is likewise unavailable — Desktop never spawns a general MCP session that could create a new Owner.",
-            "وضعیت ثبت نامشخص است: موتور v0.5.2 API خواندن وضعیت میزبان ندارد، پس Desktop نمی‌تواند ثبت فعلی را بعد از راه‌اندازی دوباره تأیید کند. نشان‌های زیر فقط آخرین عملیات همین پنجره‌اند. کشف ابزار MCP هم در دسترس نیست — Desktop هرگز نشست عمومی MCP که بتواند Owner تازه بسازد اجرا نمی‌کند.")}</p>
+          <p className="note">{t("Registration status is unknown: Engine v0.6 has no host-status read API, so Desktop cannot verify current registration after a restart. Badges below show only the last operation run from this window, with the config file path the Engine reported. The six MCP tools (desktop_observe, desktop_act, overlay_annotate, session_status, session_resume, session_stop) are for the connected coding agent; Desktop never spawns a general MCP session of its own.",
+            "وضعیت ثبت نامشخص است: موتور v0.6 API خواندن وضعیت میزبان ندارد، پس Desktop نمی‌تواند ثبت فعلی را بعد از راه‌اندازی دوباره تأیید کند. نشان‌های زیر فقط آخرین عملیات همین پنجره‌اند، همراه مسیر فایل پیکربندی که موتور گزارش کرده است. شش ابزار MCP ‏(desktop_observe، desktop_act، overlay_annotate، session_status، session_resume، session_stop) برای عامل کدنویسی متصل‌اند؛ Desktop نشست عمومی MCP خودش را اجرا نمی‌کند.")}</p>
           <div className="list">
             {CONNECT_HOSTS.map((host) => {
               const last = history.find((r) => r.kind === `connect:${host}` || r.kind === `disconnect:${host}`);
@@ -1001,19 +704,19 @@ export function System() {
         <div>
           <div className="list">
             <Row icon="safety" title={t("Engine policy is authoritative", "سیاست موتور مرجع است")}
-              detail={t("Review policy, app allow/deny lists and approval rules live in the Engine config (v1) and require an Engine restart to change. Desktop does not offer local safety presets that pretend to change them.",
-                "سیاست بازبینی، فهرست مجاز/ممنوع برنامه‌ها و قواعد تأیید در پیکربندی موتور (v1) هستند و تغییرشان نیازمند راه‌اندازی دوبارهٔ موتور است. Desktop پیش‌تنظیم محلیِ ایمنی که وانمود کند آن‌ها را تغییر می‌دهد ارائه نمی‌کند.")}
-              end={<button className="btn btn-small" onClick={() => setTab("settings")}>{t("Engine runtime settings", "تنظیمات اجرایی موتور")}</button>} />
-            <Row icon="shieldCheck" title={t("Live Engine controls", "کنترل‌های زندهٔ موتور")}
-              detail={t("Execution mode (standard, step confirmation, dry run, guided), pacing, HUD and mute are read from and written to the Engine under System → Settings. Attached clients may only tighten execution mode.",
-                "حالت اجرا (استاندارد، تأیید مرحله‌ای، اجرای آزمایشی، راهنمایی‌شده)، سرعت اقدام، HUD و بی‌صدا از موتور خوانده و در سیستم ← تنظیمات روی موتور نوشته می‌شوند. مشتری متصل فقط می‌تواند حالت اجرا را سخت‌گیرانه‌تر کند.")} />
+              detail={t("Boundaries live in Engine config v3 ([boundaries] private_apps, blocked_apps, blocked_regions) and apply when the next session starts. There are no confirmation popups or implicit password-manager lockouts in v0.6 — list restricted apps explicitly. Desktop does not offer local safety presets that pretend to change Engine policy.",
+                "مرزها در پیکربندی v3 موتور هستند ([boundaries] با private_apps، blocked_apps، blocked_regions) و از نشست بعدی اعمال می‌شوند. در v0.6 پنجرهٔ تأیید یا قفل ضمنی مدیر رمز وجود ندارد — برنامه‌های محدود را صریح فهرست کنید. Desktop پیش‌تنظیم محلیِ ایمنی که وانمود کند سیاست موتور را تغییر می‌دهد ارائه نمی‌کند.")}
+              end={<button className="btn btn-small" onClick={() => setTab("settings")}>{t("Engine settings (config v3)", "تنظیمات موتور (پیکربندی v3)")}</button>} />
+            <Row icon="shieldCheck" title={t("Task modes", "حالت‌های کار")}
+              detail={t("Run acts on the desktop; Plan observes without injecting input; Guide renders overlays only. The default comes from [control] task_kind in config v3 and can be chosen per task on Home.",
+                "حالت Run روی دسکتاپ اقدام می‌کند؛ Plan بدون تزریق ورودی مشاهده می‌کند؛ Guide فقط پوشش نمایش می‌دهد. پیش‌فرض از [control] task_kind در پیکربندی v3 می‌آید و برای هر کار در خانه قابل انتخاب است.")} />
           </div>
           <h2 className="section-title">{t("Boundaries", "مرزها")}</h2>
           <div className="list">
             <Row icon="lock" title={t("No shell, allowlisted commands only", "بدون shell، فقط فرمان‌های مجاز")}
-              detail={<span className="mono" dir="ltr">--version · --help · doctor --json [--auth] · self-check · events --jsonl · connect/disconnect &lt;host&gt; · provider/credential/activity/voice/record (typed)</span>} />
+              detail={<span className="mono" dir="ltr">--version · --help · --json doctor [--auth] · --json self-check · --json stop · mcp --print-config · connect/disconnect &lt;host&gt; · --json run|plan|guide -t &lt;task&gt; · --json record (typed)</span>} />
             <Row icon="eye" title={t("Physical takeover wins", "توقف فیزیکی برنده است")}
-              detail={t("Your keyboard and mouse pause automation; the engine releases held keys. Local resume may be required — Desktop cannot clear that gate.", "صفحه‌کلید و موش شما خودکارسازی را متوقف می‌کند؛ موتور کلیدهای نگه‌داشته را رها می‌کند. ممکن است ادامهٔ محلی لازم باشد — Desktop نمی‌تواند آن مانع را بردارد.")} />
+              detail={t("Moving your mouse or pressing a key cancels queued work and releases held inputs immediately; deskdive stop and the HUD Stop do the same. There is no confirmation popup to dismiss.", "حرکت موس یا فشردن کلید، کار در صف را لغو و ورودی‌های نگه‌داشته را بلافاصله رها می‌کند؛ deskdive stop و دکمهٔ Stop در HUD هم همین کار را می‌کنند. پنجرهٔ تأییدی برای بستن وجود ندارد.")} />
             <Row icon="shieldCheck" title={t("Secrets are redacted before display", "رازها قبل از نمایش پاک‌سازی می‌شوند")}
               detail={t("Known token/key shapes are stripped from output before display or export; still review exports before sharing.", "شکل‌های شناخته‌شدهٔ توکن و کلید قبل از نمایش یا صدور حذف می‌شوند؛ با این حال قبل از اشتراک، خروجی را بررسی کنید.")} />
           </div>

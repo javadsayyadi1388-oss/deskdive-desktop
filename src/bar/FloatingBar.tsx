@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { useApp } from "../state/AppState";
 import { cx } from "../components/ui";
-import { redact, readEngineTaskStatus, runEngineTask, stopEngineTask } from "../engine/adapter";
-import type { EngineTaskOutcome, EngineTaskStateEvent, EngineTaskStatus } from "../engine/types";
+import { redact, runEngineTask, stopEngineTask } from "../engine/adapter";
+import type { EngineTaskOutcome, EngineTaskStateEvent } from "../engine/types";
 
 type BarState = "ready" | "listening" | "submitting" | "working" | "paused" | "done" | "error";
 type TauriApi = {
@@ -46,10 +46,8 @@ export default function FloatingBar() {
   const [busy, setBusy] = useState(false);
   const [requestText, setRequestText] = useState("");
   const [resultText, setResultText] = useState("");
-  const [sessionId, setSessionId] = useState("");
+  const [resultMeta, setResultMeta] = useState("");
   const [muted, setMuted] = useState(false);
-  // Unknown until the Engine reports otherwise; never imply idle.
-  const [recordingIndicator, setRecordingIndicator] = useState<boolean | null>(null);
   const [monitors, setMonitors] = useState<BarMonitorInfo[]>([]);
   const [selectedMonitorId, setSelectedMonitorId] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -139,9 +137,6 @@ export default function FloatingBar() {
           setResultText(t("The Engine task failed. Check the message below.", "اجرای کار ناموفق بود. پیام خطا را بررسی کنید."));
         }
       }),
-      api.event.listen<{ active: boolean | null }>("engine-recording-state", ({ payload }) => {
-        setRecordingIndicator(payload.active);
-      }),
     ]).then((stops) => {
       if (mounted) unlisteners.push(...stops);
       else stops.forEach((stop) => stop());
@@ -151,37 +146,6 @@ export default function FloatingBar() {
       unlisteners.forEach((stop) => stop());
     };
   }, [connected, t]);
-
-  useEffect(() => {
-    if (!busy || !bridge) return;
-    let disposed = false;
-    const poll = async () => {
-      try {
-        const status: EngineTaskStatus = await readEngineTaskStatus();
-        if (disposed) return;
-        setSessionId(status.sessionId);
-        if (status.state === "running" || status.state === "reviewing" || status.state === "editing") {
-          setState("working");
-          setResultText(status.state === "reviewing"
-            ? t("The Engine is handling its own review or confirmation. Respond to the Engine HUD if it asks.", "موتور در حال بررسی یا تأیید عملیات است. اگر HUD موتور درخواست داد، همان‌جا پاسخ دهید.")
-            : t("The Engine reports an active session.", "موتور فعال بودن نشست را گزارش می‌کند."));
-        } else if (status.state === "paused") {
-          setState("paused");
-          setResultText(status.pauseCause
-            ? t("Engine paused: ", "موتور مکث کرده است: ") + status.pauseCause
-            : t("Engine session is paused. Follow the Engine HUD instructions.", "نشست موتور مکث کرده است. دستورهای HUD موتور را دنبال کنید."));
-        }
-      } catch {
-        // Keep the last known state; the command result or next poll reports the error.
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => { void poll(); }, 1200);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [busy, bridge, t]);
 
   useEffect(() => {
     if (!compact) inputRef.current?.focus();
@@ -215,11 +179,11 @@ export default function FloatingBar() {
     setCompact(false);
     setResultText(t("Sending the request to DeskDive Engine…", "درخواست در حال ارسال به موتور DeskDive است…"));
     try {
-      const result = await runEngineTask(prompt, prefs.enginePath);
-      setSessionId(result.sessionId);
+      const result = await runEngineTask(prompt, "run", prefs.enginePath);
+      setResultMeta(`${result.mode} · ${result.topology}`);
       setBusyState(false);
       setState(outcomeState(result.outcome));
-      const safeOutput = result.text ? redact(result.text).slice(0, 4000) : "";
+      const safeOutput = redact(result.text || result.speech || "").slice(0, 4000);
       setResultText(safeOutput || outcomeMessage(result.outcome, t));
       setRequestText("");
     } catch (error) {
@@ -235,8 +199,10 @@ export default function FloatingBar() {
     // until the Engine reports its final outcome.
     setResultText(t("Sending Stop to the Engine…", "درخواست توقف به موتور ارسال می‌شود…"));
     try {
-      await stopEngineTask();
-      setResultText(t("The Engine accepted the Stop request. Waiting for its final status.", "موتور درخواست توقف را پذیرفت؛ منتظر وضعیت نهایی هستیم."));
+      const stopResult = await stopEngineTask(prefs.enginePath);
+      setResultText(stopResult.ipcConnected === false
+        ? t("No active session answered; held inputs released locally.", "نشست فعالی پاسخ نداد؛ ورودی‌های نگه‌داشته به‌صورت محلی رها شدند.")
+        : t("Stop sent to the Engine session. Waiting for the task outcome.", "توقف به نشست موتور ارسال شد؛ منتظر نتیجهٔ کار هستیم."));
     } catch (error) {
       setState("error");
       setResultText(redact(error instanceof Error ? error.message : String(error)).slice(0, 1400));
@@ -335,15 +301,6 @@ export default function FloatingBar() {
           <span className="notch-divider" />
           <span className={cx("notch-status-dot", "is-" + state)} />
           <span className="notch-status">{labels[state]}</span>
-          {recordingIndicator !== false && (
-            <span
-              className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
-              role="status"
-              title={recordingIndicator === true
-                ? t("Engine recording is active", "ضبط موتور فعال است")
-                : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
-            ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
-          )}
           <Icon name="chevronDown" size={15} />
         </button>
       </div>
@@ -359,15 +316,6 @@ export default function FloatingBar() {
             <strong className="notch-brand">DeskDive</strong>
             <span className={cx("notch-status-dot", "is-" + state)} />
             <span className="notch-status">{labels[state]}</span>
-            {recordingIndicator !== false && (
-              <span
-                className={recordingIndicator === true ? "notch-recording-indicator" : "notch-recording-indicator is-unknown"}
-                role="status"
-                title={recordingIndicator === true
-                  ? t("Engine recording is active", "ضبط موتور فعال است")
-                  : t("Recording status is unavailable", "وضعیت ضبط در دسترس نیست")}
-              ><i/>{recordingIndicator === true ? "REC" : "REC?"}</span>
-            )}
           </div>
           <div className="notch-header-actions">
             {monitors.length > 1 && (
@@ -383,7 +331,7 @@ export default function FloatingBar() {
                 </select>
               </label>
             )}
-            {sessionId && <code className="notch-session" title={t("Engine session ID", "شناسه نشست موتور")}>{sessionId.slice(0, 10)}</code>}
+            {resultMeta && <code className="notch-session" dir="ltr">{resultMeta}</code>}
             <button className="notch-icon-btn" onClick={() => setCompact(true)}
               aria-label={t("Collapse Notch", "جمع‌کردن نوار")}>
               <Icon name="chevronDown" size={16} className="is-rotated" />
@@ -418,7 +366,9 @@ export default function FloatingBar() {
             </button>
           )}
         </div>
-        {!bridge && <p className="notch-footnote">{t("Open the installed Desktop app to connect to the Engine.", "برای اتصال به موتور، برنامهٔ نصب‌شدهٔ دسکتاپ را باز کنید.")}</p>}
+        {!bridge
+          ? <p className="notch-footnote">{t("Open the installed Desktop app to connect to the Engine.", "برای اتصال به موتور، برنامهٔ نصب‌شدهٔ دسکتاپ را باز کنید.")}</p>
+          : <p className="notch-footnote">{t("Engine v0.6 takes the task as a CLI argument (visible in the local process list while it runs). Do not paste secrets.", "موتور v0.6 کار را به‌صورت آرگومان فرمان می‌گیرد (هنگام اجرا در فهرست فرایندهای محلی دیده می‌شود). رازها را نگذارید.")}</p>}
       </section>
     </div>
   );

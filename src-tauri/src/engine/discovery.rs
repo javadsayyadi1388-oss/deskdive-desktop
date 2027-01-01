@@ -145,10 +145,7 @@ fn resolve_candidate(path: &Path) -> Option<PathBuf> {
 
 /// Pick the first usable candidate, then fall back to `PATH`. Split from
 /// [`resolve_engine`] so tests can drive it with fake directories.
-pub fn resolve_from(
-    candidates: &[PathBuf],
-    path_var: Option<&OsStr>,
-) -> Result<PathBuf, String> {
+pub fn resolve_from(candidates: &[PathBuf], path_var: Option<&OsStr>) -> Result<PathBuf, String> {
     for candidate in candidates {
         if let Some(found) = resolve_candidate(candidate) {
             return Ok(found);
@@ -229,8 +226,10 @@ mod tests {
         // Bundled engine wins over the configured path.
         assert_eq!(candidates[0], exe_dir.join(name));
         assert_eq!(candidates[1], exe_dir.join("engine").join(name));
-        assert!(candidates[2].ends_with("Resources/engine/deskdive")
-            || candidates[2].ends_with("Resources\\engine\\deskdive.exe"));
+        assert!(
+            candidates[2].ends_with("Resources/engine/deskdive")
+                || candidates[2].ends_with("Resources\\engine\\deskdive.exe")
+        );
         assert_eq!(candidates[4], PathBuf::from("/custom/deskdive"));
         assert_eq!(
             candidates[5],
@@ -247,21 +246,16 @@ mod tests {
         assert_eq!(candidates.len(), 4);
 
         let same = exe_dir.join(engine_file_name());
-        let candidates = candidate_paths(
-            Some(same.to_str().unwrap()),
-            Some(exe_dir),
-            None,
-            None,
-        );
+        let candidates = candidate_paths(Some(same.to_str().unwrap()), Some(exe_dir), None, None);
         assert_eq!(candidates.iter().filter(|p| **p == same).count(), 1);
     }
 
     #[test]
     fn home_fallbacks_when_no_localappdata() {
         let candidates = candidate_paths(None, None, None, Some(Path::new("/home/u")));
-        assert!(candidates.iter().any(|p| p
-            .to_string_lossy()
-            .contains("DeskDiveDesktop")));
+        assert!(candidates
+            .iter()
+            .any(|p| p.to_string_lossy().contains("DeskDiveDesktop")));
         assert!(candidates.len() >= 3);
     }
 

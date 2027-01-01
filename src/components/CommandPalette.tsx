@@ -31,7 +31,7 @@ export function filterCommands(items: CommandPaletteItem[], query: string): Comm
 }
 
 export default function CommandPalette({ onClose }: { onClose: () => void }) {
-  const { t, navigate, refreshEngine, runKind, toggleStream, streamState, pushToast } = useApp();
+  const { t, navigate, refreshEngine, runKind, pushToast } = useApp();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -87,12 +87,12 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       run: () => { void runKind("self_check"); },
     },
     {
-      id: "toggle-events",
-      en: streamState === "running" ? "Stop live Engine events" : "Start live Engine events",
-      fa: streamState === "running" ? "توقف رویدادهای زنده موتور" : "شروع رویدادهای زنده موتور",
-      keywords: ["activity", "events", "stream", "timeline", "رویداد", "فعالیت"],
-      icon: "monitoring",
-      run: () => { void toggleStream(); },
+      id: "stop-engine",
+      en: "Stop Engine session",
+      fa: "توقف نشست موتور",
+      keywords: ["stop", "halt", "takeover", "توقف", "نشست"],
+      icon: "stop",
+      run: () => { void runKind("stop"); },
     },
     {
       id: "open-notch",
@@ -106,7 +106,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
             error instanceof Error ? error.message : String(error)));
       },
     },
-  ], [navigate, pushToast, refreshEngine, runKind, streamState, t, toggleStream]);
+  ], [navigate, pushToast, refreshEngine, runKind, t]);
 
   const results = useMemo(() => filterCommands(commands, query), [commands, query]);
 

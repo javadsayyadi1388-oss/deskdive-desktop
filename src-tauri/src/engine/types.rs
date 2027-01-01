@@ -1,6 +1,5 @@
 //! IPC contract types. These mirror `src/engine/types.ts` exactly:
-//! `EngineRunResult { kind, ok, code, stdout, stderr, durationMs, timedOut }`
-//! and the `engine-event` payload `{ line, done?, error? }`.
+//! `EngineRunResult { kind, ok, code, stdout, stderr, durationMs, timedOut }`.
 
 use serde::Serialize;
 
@@ -38,37 +37,6 @@ impl EngineRunResult {
     }
 }
 
-/// Payload of the `engine-event` Tauri event: one `{ line }` per stdout line
-/// of `deskdive events --jsonl`, then a final `{ line: "", done: true,
-/// error? }` when the stream ends.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EngineEventPayload {
-    pub line: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub done: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-impl EngineEventPayload {
-    pub fn line(line: String) -> Self {
-        Self {
-            line,
-            done: None,
-            error: None,
-        }
-    }
-
-    pub fn done(error: Option<String>) -> Self {
-        Self {
-            line: String::new(),
-            done: Some(true),
-            error,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,21 +63,9 @@ mod tests {
 
     #[test]
     fn failure_has_null_code() {
-        let json = serde_json::to_value(EngineRunResult::failure("probe", "ENGINE_NOT_FOUND: x"))
-            .unwrap();
+        let json =
+            serde_json::to_value(EngineRunResult::failure("probe", "ENGINE_NOT_FOUND: x")).unwrap();
         assert_eq!(json["code"], serde_json::Value::Null);
         assert_eq!(json["ok"], false);
-    }
-
-    #[test]
-    fn event_payload_shapes() {
-        let line = serde_json::to_value(EngineEventPayload::line("{\"a\":1}".into())).unwrap();
-        assert_eq!(line["line"], "{\"a\":1}");
-        assert!(line.get("done").is_none());
-
-        let done = serde_json::to_value(EngineEventPayload::done(Some("boom".into()))).unwrap();
-        assert_eq!(done["done"], true);
-        assert_eq!(done["error"], "boom");
-        assert_eq!(done["line"], "");
     }
 }

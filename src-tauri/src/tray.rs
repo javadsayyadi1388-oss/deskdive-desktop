@@ -20,8 +20,7 @@ pub const MUTE_EVENT: &str = "bar-mute";
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let show_bar = MenuItem::with_id(app, "show_bar", "Show bar", true, None::<&str>)?;
     let mute = MenuItem::with_id(app, "mute", "Mute", true, None::<&str>)?;
-    let open_window =
-        MenuItem::with_id(app, "open_window", "Open window", true, None::<&str>)?;
+    let open_window = MenuItem::with_id(app, "open_window", "Open window", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_bar, &mute, &open_window, &quit])?;
 
@@ -36,7 +35,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "show_bar" => {
                 let monitor = selected_monitor_key_for_app(app);
                 bar::show_bar(app, monitor.as_deref());
-            },
+            }
             "mute" => {
                 let now_muted = !muted.fetch_xor(true, Ordering::SeqCst);
                 let _ = mute_item.set_text(if now_muted { "Unmute" } else { "Mute" });

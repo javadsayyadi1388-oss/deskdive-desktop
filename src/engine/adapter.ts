@@ -2,61 +2,51 @@ import type {
   AppErrorShape,
   CheckState,
   EngineCommandKind,
-  EngineEvent,
   EngineFacts,
   EnginePhase,
   EngineProbe,
+  EngineRecordResult,
   EngineRunResult,
-  EngineObservationResult,
+  EngineStopResult,
+  EngineTaskMode,
   EngineTaskResult,
-  EngineTaskStatus,
-  EngineSessionControlAction,
-  EngineSessionControlResult,
-  EngineDaemonControlAction,
-  EngineDaemonControlResult,
-  ProviderRequest,
-  ManagementResult,
-  CredentialRequest,
-  ActivityQuery,
-  RecordingRequest,
-  VoiceRequest,
-  MemoryRequest,
-  MemoryResult,
-  EngineRuntimeSettingsResult,
-  EngineRuntimeSettingsPatch,
+  Fact,
   HealthCheck,
   Json,
 } from "./types";
 
 /**
- * Engine adapter.
+ * Engine adapter for the pinned Engine v0.6.0-rc1 CLI.
  *
  * In a plain browser there is no engine: the UI shows an honest
- * "engine not connected" state and never presents sample data. The Tauri build talks to the DeskDive binary through
- * a small, allowlisted Rust bridge (no shell, separated argv, timeouts, output
- * limits). Every command used here is one named in the upstream documentation:
- * --version, --help, doctor --json [--auth], self-check, events --jsonl and
- * connect <host>.
+ * "engine not connected" state and never presents sample data. The Tauri
+ * build talks to the DeskDive binary through a small, allowlisted Rust
+ * bridge (no shell, separated argv, timeouts, output limits). The complete
+ * v0.6 surface Desktop uses: --version, --help, --json doctor [--auth],
+ * --json self-check, --json stop, mcp --print-config,
+ * connect/disconnect <host>, --json run|plan|guide -t <prompt> and
+ * --json record. Engine v0.6 removed the daemon/IPC-v2 shell, the events
+ * stream and the provider/credential/history/usage/memory CLI groups;
+ * those features are explained as unavailable in the UI, not simulated.
  */
 
 export const ENGINE_REPO = "https://github.com/lymvista/DeskDive";
-export const ENGINE_DOCS = "https://github.com/lymvista/DeskDive/tree/main/docs";
+export const ENGINE_DOCS = "https://github.com/lymvista/DeskDive/tree/v0.6.0-rc1/docs";
 export const ENGINE_RELEASES = "https://github.com/lymvista/DeskDive/releases";
-export const AUDIT_COMMIT = "14618ab32119b60b5bb238c6bb4e2f7264d063ee";
-export const AUDIT_RELEASE = "v0.5.2";
-export const GUI_VERSION = "0.0.3";
+export const AUDIT_COMMIT = "02b6e216b147172478a58745b69d2b2d3a60d10b";
+export const AUDIT_RELEASE = "v0.6.0-rc1";
+export const GUI_VERSION = "0.0.4";
 
 export const CONNECT_HOSTS = [
   "claude-code",
   "codex",
+  "gemini-cli",
   "opencode",
   "cursor",
   "antigravity",
   "github-copilot",
 ] as const;
 export type ConnectHost = (typeof CONNECT_HOSTS)[number];
-
-export const PANEL_ROLES = ["brain", "motor", "verify"] as const;
 
 interface TauriGlobal {
   core?: { invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> };
@@ -109,7 +99,7 @@ const REDACTIONS: Array<[RegExp, string]> = [
 ];
 
 const SENSITIVE_KEY = /token|secret|password|passwd|api[_-]?key|credential|private[_-]?key|access[_-]?key|authorization|cookie|session[_-]?id/i;
-const SENSITIVE_KEY_ALLOWLIST = /^(credential_name|api_key_env|credentialName|apiKeyEnv)$/;
+const SENSITIVE_KEY_ALLOWLIST = /^(credential_name|api_key_env|credentialName|apiKeyEnv|credentials_ok|auth_checked)$/;
 
 export function redact(text: string): string {
   let output = text ?? "";
@@ -215,70 +205,85 @@ export function normalizeStatus(value: unknown): { state: CheckState; detail: st
   return { state: "unknown", detail: shortText(value) };
 }
 
-function fact(doctor: Json | null, keys: string[]) {
-  return normalizeStatus(traceValue(doctor, keys));
+
+function asRecord(value: Json | undefined): Record<string, Json> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, Json>)
+    : null;
 }
 
-function extractRoles(doctor: Json | null): EngineFacts["roles"] {
-  const raw = traceValue(doctor, ["roles", "model_roles", "role_routes"]);
-  const out: EngineFacts["roles"] = [];
-  const pushRole = (role: string, value: unknown) => {
-    const obj = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    const status = normalizeStatus(obj.state ?? obj.status ?? obj.ok ?? obj.ready ?? (value ? undefined : "not configured"));
-    out.push({
-      role,
-      provider: shortText(obj.provider ?? obj.kind ?? obj.backend ?? "—", 40),
-      model: shortText(obj.model ?? obj.model_id ?? obj.name ?? "—", 48),
-      endpoint: typeof (obj.endpoint ?? obj.base_url ?? obj.url) === "string" ? shortText(obj.endpoint ?? obj.base_url ?? obj.url, 80) : "—",
-      state: status.state,
-    });
-  };
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (item && typeof item === "object" && !Array.isArray(item)) {
-        const obj = item as Record<string, unknown>;
-        pushRole(shortText(obj.role ?? obj.name ?? "role", 24), obj);
-      }
-    }
-  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    for (const [role, value] of Object.entries(raw)) pushRole(role, value);
-  }
-  return out;
+function boolFact(value: Json | undefined, yes: string, no: string): Fact {
+  if (value === true) return { state: "pass", detail: yes };
+  if (value === false) return { state: "fail", detail: no };
+  return { state: "unknown", detail: "not reported" };
 }
 
-function buildChecks(parts: Array<{ id: string; group: HealthCheck["group"]; fact: { state: CheckState; detail: string } }>): HealthCheck[] {
-  return parts.map(({ id, group, fact }) => ({ id, group, state: fact.state, detail: fact.detail }));
-}
-
+/**
+ * Facts from the Engine v0.6 `doctor --json` report:
+ * `{ config: {ok,path,detail}, auth_checked, credentials_ok,
+ *    display: {graphical,native_wayland,capture_ready},
+ *    audio: {echo_cancellation}, ffmpeg: {available,path,...} }`
+ * (crates/deskdive/src/runtime.rs `run_doctor_cmd`). Anything absent is
+ * shown as unknown — never assumed.
+ */
 export function extractFacts(doctor: Json | null): EngineFacts {
-  // Doctor output is engine-controlled text. Sanitize nested values before
-  // deriving any details that can be rendered in the UI.
   const safeDoctor = doctor === null ? null : redactValue(doctor);
-  const daemon = fact(safeDoctor, ["daemon", "daemon_status"]);
-  const ipc = fact(safeDoctor, ["ipc", "ipc_status", "control_plane", "transport"]);
-  const capture = fact(safeDoctor, ["capture", "desktop_capture", "screen_capture"]);
-  const inputInjection = fact(safeDoctor, ["input_injection", "injection", "input_control", "input"]);
-  const inputMonitor = fact(safeDoctor, ["input_monitoring", "monitor", "input_monitor"]);
-  const hud = fact(safeDoctor, ["hud", "overlay"]);
-  const microphone = fact(safeDoctor, ["microphone", "mic", "audio_input"]);
-  const recording = fact(safeDoctor, ["recording", "recordings"]);
-  const mcp = fact(safeDoctor, ["mcp", "mcp_server", "clients"]);
-  const models = fact(safeDoctor, ["models", "inference", "providers"]);
-  const roles = extractRoles(safeDoctor);
-  const checks = buildChecks([
-    { id: "engine", group: "engine", fact: normalizeStatus(traceValue(safeDoctor, ["engine", "ready"]) ?? (doctor ? "reported" : undefined)) },
-    { id: "daemon", group: "engine", fact: daemon },
-    { id: "ipc", group: "engine", fact: ipc },
+  const root = asRecord(safeDoctor ?? undefined);
+  const configObj = asRecord(root?.config);
+  const displayObj = asRecord(root?.display);
+  const audioObj = asRecord(root?.audio);
+  const ffmpegObj = asRecord(root?.ffmpeg);
+
+  const config: Fact = configObj
+    ? {
+        state: configObj.ok === true ? "pass" : configObj.ok === false ? "fail" : "unknown",
+        detail: shortText(configObj.detail ?? configObj.path ?? "not reported", 140),
+      }
+    : { state: "unknown", detail: "not reported" };
+  const credentials: Fact = root
+    ? root.auth_checked === true
+      ? boolFact(root.credentials_ok, "credentials present", "missing or empty credential")
+      : { state: "unknown", detail: "not checked (run doctor --auth)" }
+    : { state: "unknown", detail: "not reported" };
+  const display: Fact = displayObj
+    ? boolFact(
+        displayObj.graphical,
+        displayObj.native_wayland === true ? "graphical · native Wayland" : "graphical session",
+        "no graphical session",
+      )
+    : { state: "unknown", detail: "not reported" };
+  const capture: Fact = displayObj
+    ? boolFact(displayObj.capture_ready, "capture probe passed", "capture probe failed")
+    : { state: "unknown", detail: "not reported" };
+  const audio: Fact = audioObj
+    ? {
+        state: "unknown",
+        detail: `echo cancellation: ${shortText(audioObj.echo_cancellation ?? "not reported", 60)}`,
+      }
+    : { state: "unknown", detail: "not reported" };
+  const ffmpeg: Fact = ffmpegObj
+    ? boolFact(
+        ffmpegObj.available,
+        `available${typeof ffmpegObj.path === "string" && ffmpegObj.path ? ` · ${shortText(ffmpegObj.path, 80)}` : ""}`,
+        "not found (needed for recording)",
+      )
+    : { state: "unknown", detail: "not reported" };
+
+  const parts: Array<{ id: string; group: HealthCheck["group"]; fact: Fact }> = [
+    { id: "config", group: "engine", fact: config },
+    { id: "credentials", group: "models", fact: credentials },
+    { id: "display", group: "desktop", fact: display },
     { id: "capture", group: "desktop", fact: capture },
-    { id: "injection", group: "desktop", fact: inputInjection },
-    { id: "monitor", group: "desktop", fact: inputMonitor },
-    { id: "hud", group: "desktop", fact: hud },
-    { id: "models", group: "models", fact: roles.length ? { state: roles.every((r) => r.state === "pass") ? "pass" : roles.some((r) => r.state === "fail") ? "fail" : "warning", detail: `${roles.length} role(s) reported` } : models },
-    { id: "microphone", group: "voice", fact: microphone },
-    { id: "recording", group: "voice", fact: recording },
-    { id: "mcp", group: "system", fact: mcp },
-  ]);
-  return { daemon, ipc, capture, inputInjection, inputMonitor, hud, microphone, recording, mcp, models, checks, roles };
+    { id: "audio", group: "voice", fact: audio },
+    { id: "ffmpeg", group: "system", fact: ffmpeg },
+  ];
+  const checks = parts.map(({ id, group, fact }) => ({
+    id,
+    group,
+    state: fact.state,
+    detail: fact.detail,
+  }));
+  return { config, credentials, display, capture, audio, ffmpeg, checks };
 }
 
 export function disconnectedProbe(): EngineProbe {
@@ -314,72 +319,6 @@ export function parseVersion(result: EngineRunResult | null, probe: EngineRunRes
     }
   }
   return null;
-}
-
-export function parseEventLine(line: string, index: number): EngineEvent | null {
-  const trimmed = line.trim();
-  if (!trimmed) return null;
-  const parsed = safeJson(trimmed);
-  const id = `evt-${Date.now()}-${index}`;
-  const sanitized = parsed === null ? null : redactValue(parsed);
-  if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)) {
-    const obj = sanitized as Record<string, unknown>;
-    // Engine v0.5.2 Schema 1 envelope: stamp + session_id + single fact variant.
-    const stamp = obj.stamp && typeof obj.stamp === "object" && !Array.isArray(obj.stamp)
-      ? obj.stamp as Record<string, unknown> : null;
-    const fact = obj.fact && typeof obj.fact === "object" && !Array.isArray(obj.fact)
-      ? obj.fact as Record<string, unknown> : null;
-    if (stamp && fact && Object.keys(fact).length === 1) {
-      const [factKind, factPayload] = Object.entries(fact)[0];
-      const instanceId = typeof stamp.instance_id === "string" ? stamp.instance_id : "unknown-instance";
-      const sequence = typeof stamp.sequence === "string" ? stamp.sequence : String(index);
-      const isGap = factKind === "gap";
-      const gap = isGap && factPayload && typeof factPayload === "object" && !Array.isArray(factPayload)
-        ? factPayload as Record<string, unknown> : null;
-      return {
-        id: `${instanceId}:${sequence}`,
-        at: new Date().toISOString(),
-        category: "session",
-        level: isGap ? "warn" : "info",
-        title: isGap
-          ? `Event gap: sequences ${String(gap?.first_missing ?? "?")}–${String(gap?.last_missing ?? "?")} missing`
-          : factKind.replaceAll("_", " "),
-        detail: redact(shortText(factPayload, 240)),
-        raw: JSON.stringify(sanitized),
-      };
-    }
-    const levelRaw = String(obj.level ?? obj.severity ?? "info").toLowerCase();
-    const level: EngineEvent["level"] = ["trace", "debug", "info", "warn", "warning", "error"].includes(levelRaw)
-      ? (levelRaw === "warning" ? "warn" : (levelRaw as EngineEvent["level"]))
-      : "info";
-    const atRaw = obj.at ?? obj.time ?? obj.timestamp ?? obj.ts ?? "";
-    let at = String(atRaw);
-    if (typeof atRaw === "number") {
-      const ms = atRaw < 1e12 ? atRaw * 1000 : atRaw;
-      at = new Date(ms).toISOString();
-    }
-    const title = redact(shortText(obj.event ?? obj.kind ?? obj.type ?? obj.message ?? "event", 80));
-    const detail = redact(shortText(obj.detail ?? obj.data ?? obj.payload ?? obj.message ?? obj, 240));
-    return {
-      id: redact(shortText(obj.id ?? id, 120)),
-      at: at || new Date().toISOString(),
-      category: redact(shortText(obj.category ?? obj.source ?? obj.module ?? obj.kind ?? "engine", 28)),
-      level,
-      title,
-      detail,
-      raw: JSON.stringify(sanitized),
-    };
-  }
-  const safeLine = redact(trimmed);
-  return {
-    id,
-    at: new Date().toISOString(),
-    category: "raw",
-    level: "info",
-    title: safeLine.slice(0, 80),
-    detail: safeLine.slice(0, 240),
-    raw: safeLine,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -459,166 +398,83 @@ export async function runEngine(
   });
 }
 
-/** Submit one real task through the authenticated Engine IPC v2 bridge. */
-export async function runEngineTask(prompt: string, configuredPath = ""): Promise<EngineTaskResult> {
+/**
+ * Submit one real task: `deskdive --json run|plan|guide -t <prompt>`.
+ * Engine v0.6 has no non-argv prompt channel, so the prompt is visible in
+ * the child process argument list while it runs — the UI warns about this
+ * before submission. Length is capped well below OS argv limits.
+ */
+export async function runEngineTask(
+  prompt: string,
+  mode: EngineTaskMode = "run",
+  configuredPath = "",
+): Promise<EngineTaskResult> {
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) {
     throw new EngineError(makeError("EMPTY_TASK", "Enter a task before sending it.", "VALIDATION"));
   }
-  if (cleanPrompt.length > 256 * 1024 || cleanPrompt.includes("\0")) {
-    throw new EngineError(makeError("INVALID_TASK", "Task text is invalid or exceeds 256 KiB.", "VALIDATION"));
+  if (new TextEncoder().encode(cleanPrompt).length > 8 * 1024 || cleanPrompt.includes("\0")) {
+    throw new EngineError(makeError("INVALID_TASK", "Task text is invalid or exceeds 8 KiB (Engine v0.6 takes the prompt as a CLI argument).", "VALIDATION"));
+  }
+  if (mode !== "run" && mode !== "plan" && mode !== "guide") {
+    throw new EngineError(makeError("INVALID_MODE", "Unsupported task mode.", "VALIDATION"));
   }
   return invoke<EngineTaskResult>("engine_task_run", {
     prompt: cleanPrompt,
+    mode,
     configuredPath: configuredPath.trim() || null,
   });
 }
 
-/** Read the authoritative Engine session state over IPC v2. */
-export async function readEngineTaskStatus(): Promise<EngineTaskStatus> {
-  return invoke<EngineTaskStatus>("engine_task_status", {});
-}
-
-/** Manage Engine providers through fixed provider CLI operations. */
-export async function manageEngineProvider(
-  request: ProviderRequest,
-  configuredPath = "",
-): Promise<ManagementResult> {
-  return invoke<ManagementResult>("engine_provider_manage", {
-    request,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Manage credential metadata and set secrets through stdin inside Rust. */
-export async function manageEngineCredential(
-  request: CredentialRequest,
-  configuredPath = "",
-): Promise<ManagementResult> {
-  return invoke<ManagementResult>("engine_credential_manage", {
-    request,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Read Engine History or Usage for a validated number of days. */
-export async function queryEngineActivity(
-  request: ActivityQuery,
-  configuredPath = "",
-): Promise<ManagementResult> {
-  const days = Math.max(1, Math.min(365, Math.floor(request.days)));
-  return invoke<ManagementResult>("engine_activity_query", {
-    request: { area: request.area, days },
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Start, inspect or stop the Engine-owned recording lifecycle. */
-export async function controlEngineRecording(
-  request: RecordingRequest,
-  configuredPath = "",
-): Promise<ManagementResult> {
-  return invoke<ManagementResult>("engine_recording_control", {
-    request,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Run Engine doctor microphone enumeration or local 3-second input test. */
-export async function manageEngineVoice(
-  request: VoiceRequest,
-  configuredPath = "",
-): Promise<ManagementResult> {
-  if (request.action !== "list" && request.action !== "test") {
-    throw new EngineError(makeError("INVALID_VOICE_ACTION", "Unsupported microphone diagnostic action.", "VALIDATION"));
+/** Parse the `deskdive --json stop` reply. Two shapes exist in v0.6:
+ *  a live session answers `{ok,message,held_after}`; with no listener the
+ *  Engine releases local inputs and answers
+ *  `{ok:true,ipc_connected:false,note,held_after}`. */
+export function parseStopResult(result: EngineRunResult): EngineStopResult {
+  const parsed = safeJson(result.stdout.trim());
+  const obj = asRecord(parsed ?? undefined);
+  if (!obj) {
+    return {
+      ok: result.ok,
+      ipcConnected: null,
+      heldAfter: null,
+      message: redact(result.stderr || result.stdout || "stop reply not reported").slice(0, 300),
+    };
   }
-  if (request.action === "list" && request.device) {
-    throw new EngineError(makeError("INVALID_VOICE_REQUEST", "Device must be empty when listing microphones.", "VALIDATION"));
-  }
-  if (request.device && (request.device.trim().length > 1024 || /[\\r\\n\\0]/.test(request.device))) {
-    throw new EngineError(makeError("INVALID_MICROPHONE_ID", "Invalid microphone identifier.", "VALIDATION"));
-  }
-  return invoke<ManagementResult>("engine_voice_manage", {
-    request: { action: request.action, device: request.device?.trim() || null },
-    configuredPath: configuredPath.trim() || null,
-  });
+  return {
+    ok: obj.ok === true && result.ok,
+    ipcConnected: typeof obj.ipc_connected === "boolean" ? obj.ipc_connected : result.ok ? true : null,
+    heldAfter: typeof obj.held_after === "number" ? obj.held_after : null,
+    message: redact(shortText(obj.message ?? obj.note ?? "", 300)),
+  };
 }
 
+/** Stop the active Engine session (`deskdive --json stop`). */
+export async function stopEngineTask(configuredPath = ""): Promise<EngineStopResult> {
+  const result = await invoke<EngineRunResult>("engine_task_stop", {
+    configuredPath: configuredPath.trim() || null,
+  });
+  return parseStopResult(result);
+}
 
-/** Request one explicit screen capture from the pinned Engine. No background capture is started. */
-export async function observeEngineDesktop(
-  monitorId: string | null = null,
+/** One-shot recording (`deskdive --json record`), output path chosen by
+ *  the native side in the user's Videos/Downloads folder. */
+export async function recordEngineDesktop(
+  durationSecs: number,
+  fps: number,
   configuredPath = "",
-): Promise<EngineObservationResult> {
-  if (monitorId && (monitorId.trim().length > 256 || monitorId.includes("\0"))) {
-    throw new EngineError(makeError("INVALID_MONITOR", "Invalid monitor identifier.", "VALIDATION"));
+): Promise<EngineRecordResult> {
+  if (!Number.isInteger(durationSecs) || durationSecs < 1 || durationSecs > 60) {
+    throw new EngineError(makeError("INVALID_RECORD", "Recording duration must be 1–60 seconds.", "VALIDATION"));
   }
-  return invoke<EngineObservationResult>("engine_observe", {
-    monitorId: monitorId?.trim() || null,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Read the authoritative RuntimeSettings snapshot owned by the Engine. */
-export async function getEngineRuntimeSettings(configuredPath = ""): Promise<EngineRuntimeSettingsResult> {
-  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_get", {
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Update only the closed RuntimeSettingsPatch fields supported by Engine v0.5.2. */
-export async function updateEngineRuntimeSettings(
-  patch: EngineRuntimeSettingsPatch,
-  configuredPath = "",
-): Promise<EngineRuntimeSettingsResult> {
-  const keys = Object.keys(patch);
-  const allowed = new Set(["mode", "pacing", "motion_trail", "skin", "locale", "hud_anchor", "hud_style", "muted"]);
-  if (!keys.length || keys.some((key) => !allowed.has(key))) {
-    throw new EngineError(makeError("INVALID_RUNTIME_SETTINGS", "Runtime settings update is empty or contains an unsupported field.", "VALIDATION"));
+  if (!Number.isInteger(fps) || fps < 1 || fps > 30) {
+    throw new EngineError(makeError("INVALID_RECORD", "Recording fps must be 1–30.", "VALIDATION"));
   }
-  return invoke<EngineRuntimeSettingsResult>("engine_runtime_settings_update", {
-    patch,
+  return invoke<EngineRecordResult>("engine_record", {
+    durationSecs,
+    fps,
     configuredPath: configuredPath.trim() || null,
   });
-}
-
-/** Manage profile memory through authenticated Engine IPC v2; never process argv. */
-export async function manageEngineMemory(
-  request: MemoryRequest,
-  configuredPath = "",
-): Promise<MemoryResult> {
-  if (request.action === "add" && (!request.entry?.trim() || request.entry.length > 1500 || request.entry.includes("\0"))) {
-    throw new EngineError(makeError("INVALID_MEMORY_ENTRY", "Memory entries must contain 1–1500 characters and no NUL bytes.", "VALIDATION"));
-  }
-  if (request.action === "forget" && (request.index == null || request.profile == null || request.revision == null)) {
-    throw new EngineError(makeError("STALE_MEMORY", "Reload Memory before removing an entry.", "VALIDATION"));
-  }
-  return invoke<MemoryResult>("engine_memory_manage", {
-    request,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-
-/** Run a closed, typed Engine daemon action. No free-form argv is accepted. */
-export async function controlEngineDaemon(
-  action: EngineDaemonControlAction,
-  configuredPath = "",
-): Promise<EngineDaemonControlResult> {
-  return invoke<EngineDaemonControlResult>("engine_daemon_control", {
-    action,
-    configuredPath: configuredPath.trim() || null,
-  });
-}
-
-/** Request an allowlisted Session action; Engine approvals remain authoritative. */
-export async function controlEngineSession(action: EngineSessionControlAction): Promise<EngineSessionControlResult> {
-  return invoke<EngineSessionControlResult>("engine_session_control", { action });
-}
-
-/** Stop the Engine-owned active session operation. */
-export async function stopEngineTask(): Promise<void> {
-  await invoke<void>("engine_task_stop", {});
 }
 
 /** Open the separate topmost Dynamic Notch; never change the main window route. */
@@ -626,21 +482,38 @@ export async function openDynamicNotch(): Promise<void> {
   await invoke<void>("bar_show", {});
 }
 
-
 export type ConnectOutcome = "added" | "updated" | "already_connected" | "removed" | "already_disconnected" | "unknown";
 
-/** Engine v0.5.2 `--json connect/disconnect` returns a bare outcome string.
- *  `already_connected` may keep a stale/customized entry and
- *  `already_disconnected` may leave a customized entry in place, so neither
- *  proves current registration state. */
+export interface ConnectResult {
+  outcome: ConnectOutcome;
+  /** Host config file the Engine wrote, when reported. */
+  path: string | null;
+}
+
+/** Engine v0.6 `--json connect/disconnect` returns
+ *  `{"outcome": "...", "path": "..."}`. `already_connected` may keep a
+ *  stale/customized entry and `already_disconnected` may leave a
+ *  customized entry in place, so neither proves current registration
+ *  state. Anything else is "unknown", never a guessed success. */
+export function parseConnectResult(result: EngineRunResult): ConnectResult {
+  if (!result.ok) return { outcome: "unknown", path: null };
+  const parsed = safeJson(result.stdout.trim());
+  const obj = asRecord(parsed ?? undefined);
+  const outcome = obj?.outcome;
+  if (
+    outcome === "added" || outcome === "updated" || outcome === "already_connected"
+    || outcome === "removed" || outcome === "already_disconnected"
+  ) {
+    return {
+      outcome,
+      path: typeof obj?.path === "string" && obj.path ? obj.path : null,
+    };
+  }
+  return { outcome: "unknown", path: null };
+}
+
 export function parseConnectOutcome(result: EngineRunResult): ConnectOutcome {
-  if (!result.ok) return "unknown";
-  try {
-    const parsed: unknown = JSON.parse(result.stdout.trim());
-    if (parsed === "added" || parsed === "updated" || parsed === "already_connected"
-      || parsed === "removed" || parsed === "already_disconnected") return parsed;
-  } catch { /* fall through */ }
-  return "unknown";
+  return parseConnectResult(result).outcome;
 }
 
 export async function connectHost(host: ConnectHost, configuredPath = ""): Promise<EngineRunResult> {
@@ -655,59 +528,4 @@ export async function disconnectHost(host: ConnectHost, configuredPath = ""): Pr
     throw new EngineError(makeError("BAD_HOST", `Unsupported host: ${host}`, "VALIDATION"));
   }
   return invoke<EngineRunResult>("engine_disconnect", { host, configuredPath: configuredPath.trim() || null });
-}
-
-
-export interface EventStreamHandle {
-  stop: () => Promise<void>;
-}
-
-export async function startEventStream(
-  onEvent: (event: EngineEvent, line: string) => void,
-  onEnd: (reason: string) => void,
-): Promise<EventStreamHandle> {
-  const api = tauri();
-  if (!api?.core?.invoke) {
-    throw new EngineError(
-      makeError("NO_BRIDGE", "Live events need the DeskDive Desktop app.", "CONNECTION"),
-    );
-  }
-  const listen = api.event?.listen;
-  if (!listen) {
-    throw new EngineError(makeError("NO_EVENT_API", "The desktop bridge did not expose the event API.", "ENGINE"));
-  }
-  let counter = 0;
-  let unlisten: (() => void) | null = null;
-  let ended = false;
-  const release = () => { if (!ended) { ended = true; unlisten?.(); } };
-  unlisten = await listen<{ line: string; done?: boolean; error?: string }>("engine-event", (payload) => {
-    const data = payload.payload;
-    if (data.done) {
-      release();
-      onEnd(data.error || "event stream closed");
-      return;
-    }
-    const event = parseEventLine(data.line, counter++);
-    if (event) onEvent(event, event.raw);
-  });
-  try {
-    await invoke("start_events", {});
-  } catch (error) {
-    release();
-    throw error;
-  }
-  return {
-    stop: async () => {
-      try {
-        await invoke("stop_events", {});
-      } finally {
-        release();
-      }
-    },
-  };
-}
-
-export async function stopEventStream(): Promise<void> {
-  if (!isBridge()) return;
-  await invoke("stop_events", {}).catch(() => undefined);
 }

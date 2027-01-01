@@ -1,5 +1,5 @@
 //! MCP host registration (`deskdive connect <host>`, plan §6.5).
-//! Only the six hosts in the IPC contract can ever reach argv.
+//! Only the seven hosts in the Engine v0.6 CLI can ever reach argv.
 
 use std::path::Path;
 use std::time::Duration;
@@ -8,9 +8,10 @@ use super::runner::run_argv;
 use super::types::EngineRunResult;
 
 /// The complete host allowlist, mirroring `CONNECT_HOSTS` in adapter.ts.
-pub const ALLOWED_HOSTS: [&str; 6] = [
+pub const ALLOWED_HOSTS: [&str; 7] = [
     "claude-code",
     "codex",
+    "gemini-cli",
     "opencode",
     "cursor",
     "antigravity",
@@ -24,8 +25,8 @@ pub fn is_allowed_host(host: &str) -> bool {
 /// argv for a host, or `None` when the host is not allowlisted.
 pub fn argv_for_host(host: &str) -> Option<[&str; 3]> {
     if is_allowed_host(host) {
-        // --json returns the bare outcome string (added/updated/
-        // already_connected) instead of localized text.
+        // --json returns {"outcome": "added"|"updated"|"already_connected",
+        // "path": "..."} instead of localized text (Engine v0.6).
         Some(["--json", "connect", host])
     } else {
         None
@@ -53,10 +54,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exactly_the_six_contract_hosts_are_allowed() {
+    fn exactly_the_seven_v06_hosts_are_allowed() {
         for host in [
             "claude-code",
             "codex",
+            "gemini-cli",
             "opencode",
             "cursor",
             "antigravity",
@@ -65,7 +67,7 @@ mod tests {
             assert!(is_allowed_host(host), "{host} must be allowed");
             assert_eq!(argv_for_host(host), Some(["--json", "connect", host]));
         }
-        assert_eq!(ALLOWED_HOSTS.len(), 6);
+        assert_eq!(ALLOWED_HOSTS.len(), 7);
     }
 
     #[test]
@@ -79,6 +81,9 @@ mod tests {
             "--help",
             "../codex",
             "github_copilot",
+            "gemini",
+            "copilot",
+            "open-code",
         ] {
             assert!(!is_allowed_host(host), "{host:?} must be rejected");
             assert_eq!(argv_for_host(host), None);
@@ -96,7 +101,10 @@ mod tests {
     #[test]
     fn disconnect_uses_the_same_closed_host_allowlist() {
         for host in ALLOWED_HOSTS {
-            assert_eq!(argv_for_disconnect(host), Some(["--json", "disconnect", host]));
+            assert_eq!(
+                argv_for_disconnect(host),
+                Some(["--json", "disconnect", host])
+            );
         }
         for host in ["", "codex --force", "../cursor", "Claude-Code"] {
             assert_eq!(argv_for_disconnect(host), None);
@@ -111,7 +119,6 @@ mod tests {
         assert!(result.stderr.contains("ENGINE_BAD_HOST"));
     }
 }
-
 
 /// argv for a host disconnect, or None when the host is not allowlisted.
 pub fn argv_for_disconnect(host: &str) -> Option<[&str; 3]> {

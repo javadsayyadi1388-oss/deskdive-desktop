@@ -10,7 +10,7 @@
 // end users only download the finished installer.
 //
 // Upstream: https://github.com/lymvista/DeskDive (MIT OR Apache-2.0).
-// Hashes below are from the v0.5.2 release SHA256SUMS.
+// Hashes below are from the v0.6.0-rc1 release SHA256SUMS (release candidate, not stable).
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,31 +18,31 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ENGINE_VERSION = "v0.5.2";
+export const ENGINE_VERSION = "v0.6.0-rc1";
 export const ASSETS = {
   "x86_64-pc-windows-msvc": {
     archive: "deskdive-x86_64-pc-windows-msvc.zip",
-    sha256: "87f4403df4c82e10c890abe1c32ebd64fa3e3fb4b57b97002eb52a923bbed8b1",
+    sha256: "515bef24c187358bf72d10b70ce25874984bbec59a912b57f3a2723924268c12",
     binary: "deskdive.exe",
   },
   "aarch64-apple-darwin": {
     archive: "deskdive-aarch64-apple-darwin.tar.gz",
-    sha256: "39b7b4b2f4fc6ee54da388e56c8c6b6402d407b6d9d515e7a324ca4485aea660",
+    sha256: "4dd65e0ade5f0b3069c8f6cada8021f85ebfc62524600313b1f89e6a2b3f31d2",
     binary: "deskdive",
   },
   "x86_64-apple-darwin": {
     archive: "deskdive-x86_64-apple-darwin.tar.gz",
-    sha256: "da8342d9b557eac54a4fb33fe9269ab3785e5fabfff35c1ecfdcd38ab3b09b1c",
+    sha256: "8ec0de4ba01ab6f128f880c4361ecf3caf8c7f38b877b6eb336aec3084b88f33",
     binary: "deskdive",
   },
   "x86_64-unknown-linux-gnu": {
     archive: "deskdive-x86_64-unknown-linux-gnu.tar.gz",
-    sha256: "7d0dbf0ce487d5c3bfec9e60d16b667a182611da053cceac690e192612a143ab",
+    sha256: "1b25cb84985f1552354506c80f39d96b89c4de234cf9f24ce9f5b45cd630bb03",
     binary: "deskdive",
   },
   "aarch64-unknown-linux-gnu": {
     archive: "deskdive-aarch64-unknown-linux-gnu.tar.gz",
-    sha256: "77a6618c8ab9582ea781f0b810acf1bae6b96976a5f5be42e274575368e75295",
+    sha256: "650d1f76ef8129ae78b1c1b2286a36e223c3f4318df7c6e1a327eabf1e910320",
     binary: "deskdive",
   },
 };

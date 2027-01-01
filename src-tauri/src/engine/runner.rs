@@ -1,21 +1,20 @@
 //! Allowlisted engine command execution (plan §6.3).
 //!
 //! Rules enforced here, with no exceptions:
-//! - only the fixed kind → argv map below can run; user input never becomes
-//!   an argument,
+//! - only the fixed kind → argv map below can run; the sole user-input
+//!   argument anywhere in the bridge is the validated task prompt in
+//!   `task.rs` (Engine v0.6 has no non-argv prompt channel),
 //! - `std::process::Command` with separated argv — never a shell,
 //! - per-command timeout; on expiry the child is killed and reaped,
 //! - stdout/stderr are each capped at 1 MiB with an explicit truncation
 //!   marker, while the pipes keep draining so the child never blocks.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-
-use zeroize::Zeroizing;
 
 use super::types::EngineRunResult;
 
@@ -28,9 +27,12 @@ pub fn argv_for_kind(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
         "probe" => Some(&["--version"]),
         "help" => Some(&["--help"]),
-        "doctor" => Some(&["doctor", "--json"]),
-        "doctor_auth" => Some(&["doctor", "--json", "--auth"]),
-        "self_check" => Some(&["self-check"]),
+        // --json is a global flag in Engine v0.6; it precedes the subcommand.
+        "doctor" => Some(&["--json", "doctor"]),
+        "doctor_auth" => Some(&["--json", "doctor", "--auth"]),
+        "self_check" => Some(&["--json", "self-check"]),
+        "stop" => Some(&["--json", "stop"]),
+        "mcp_config" => Some(&["mcp", "--print-config"]),
         _ => None,
     }
 }
@@ -174,34 +176,12 @@ pub fn engine_command(exe: &Path, argv: &[&str]) -> Command {
 /// Run one already-validated argv against the engine and collect the result
 /// in the IPC shape. The kind is only the label echoed back to the frontend.
 pub fn run_argv(exe: &Path, kind: &str, argv: &[&str], timeout: Duration) -> EngineRunResult {
-    run_argv_inner(exe, kind, argv, None, timeout)
+    run_argv_inner(exe, kind, argv, timeout)
 }
 
-/// Run a fixed/validated command with a one-shot stdin payload. This exists
-/// for Engine operations such as credential set --stdin; sensitive material
-/// is written to the child's pipe and is never placed in argv or environment.
-pub fn run_argv_with_stdin(
-    exe: &Path,
-    kind: &str,
-    argv: &[&str],
-    stdin_payload: &[u8],
-    timeout: Duration,
-) -> EngineRunResult {
-    run_argv_inner(exe, kind, argv, Some(stdin_payload), timeout)
-}
-
-fn run_argv_inner(
-    exe: &Path,
-    kind: &str,
-    argv: &[&str],
-    stdin_payload: Option<&[u8]>,
-    timeout: Duration,
-) -> EngineRunResult {
+fn run_argv_inner(exe: &Path, kind: &str, argv: &[&str], timeout: Duration) -> EngineRunResult {
     let started = Instant::now();
     let mut command = engine_command(exe, argv);
-    if stdin_payload.is_some() {
-        command.stdin(Stdio::piped());
-    }
     let mut child: Child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {
@@ -220,19 +200,6 @@ fn run_argv_inner(
         }
     };
 
-    let stdin_writer = stdin_payload.and_then(|payload| {
-        child.stdin.take().map(|mut stdin| {
-            // The thread needs its own owned copy because it outlives this
-            // stack frame. Zeroize that copy when the writer exits so the
-            // sensitive stdin payload is not left in a normal Vec allocation.
-            let bytes = Zeroizing::new(payload.to_vec());
-            std::thread::spawn(move || {
-                let result = stdin.write_all(bytes.as_slice());
-                drop(stdin);
-                result
-            })
-        })
-    });
     let stdout_reader = child.stdout.take().map(spawn_pipe_reader);
     let stderr_reader = child.stderr.take().map(spawn_pipe_reader);
 
@@ -252,15 +219,13 @@ fn run_argv_inner(
         }
     };
 
-    // If the process exits or is killed, its stdin reader closes the pipe and
-    // the writer thread returns. Never surface the secret or writer error.
-    if let Some(writer) = stdin_writer {
-        let _ = writer.join();
-    }
-
     let grace = Duration::from_millis(300);
-    let stdout = stdout_reader.map(|reader| reader.collect(grace)).unwrap_or_default();
-    let stderr = stderr_reader.map(|reader| reader.collect(grace)).unwrap_or_default();
+    let stdout = stdout_reader
+        .map(|reader| reader.collect(grace))
+        .unwrap_or_default();
+    let stderr = stderr_reader
+        .map(|reader| reader.collect(grace))
+        .unwrap_or_default();
 
     let code = if timed_out {
         None
@@ -268,12 +233,17 @@ fn run_argv_inner(
         status.and_then(|status| status.code())
     };
     let stderr = if timed_out {
+        // Never echo argv here: a task prompt travels as an argument in
+        // Engine v0.6 and must not land in errors or logs.
         let note = format!(
-            "ENGINE_TIMEOUT: deskdive {} did not finish within {}s and was stopped.",
-            argv.join(" "),
+            "ENGINE_TIMEOUT: deskdive {kind} did not finish within {}s and was stopped.",
             timeout.as_secs()
         );
-        if stderr.is_empty() { note } else { format!("{stderr}\n{note}") }
+        if stderr.is_empty() {
+            note
+        } else {
+            format!("{stderr}\n{note}")
+        }
     } else {
         stderr
     };
@@ -361,15 +331,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowlist_maps_exactly_the_five_kinds() {
+    fn allowlist_maps_exactly_the_v06_kinds() {
         assert_eq!(argv_for_kind("probe"), Some(&["--version"][..]));
         assert_eq!(argv_for_kind("help"), Some(&["--help"][..]));
-        assert_eq!(argv_for_kind("doctor"), Some(&["doctor", "--json"][..]));
+        assert_eq!(argv_for_kind("doctor"), Some(&["--json", "doctor"][..]));
         assert_eq!(
             argv_for_kind("doctor_auth"),
-            Some(&["doctor", "--json", "--auth"][..])
+            Some(&["--json", "doctor", "--auth"][..])
         );
-        assert_eq!(argv_for_kind("self_check"), Some(&["self-check"][..]));
+        assert_eq!(
+            argv_for_kind("self_check"),
+            Some(&["--json", "self-check"][..])
+        );
+        assert_eq!(argv_for_kind("stop"), Some(&["--json", "stop"][..]));
+        assert_eq!(
+            argv_for_kind("mcp_config"),
+            Some(&["mcp", "--print-config"][..])
+        );
     }
 
     #[test]
@@ -379,6 +357,14 @@ mod tests {
             "doctor --json",
             "connect",
             "events",
+            "daemon",
+            "provider",
+            "credential",
+            "history",
+            "usage",
+            "memory",
+            "record",
+            "run",
             "self-check",
             "PROBE",
             "probe; rm -rf /",
@@ -446,12 +432,12 @@ mod tests {
         let ok = run_argv(
             Path::new("/bin/sh"),
             "probe",
-            &["-c", "echo deskdive 0.5.2; echo warn >&2"],
+            &["-c", "echo deskdive 0.6.0-rc1; echo warn >&2"],
             Duration::from_secs(5),
         );
         assert!(ok.ok);
         assert_eq!(ok.code, Some(0));
-        assert!(ok.stdout.contains("deskdive 0.5.2"));
+        assert!(ok.stdout.contains("deskdive 0.6.0-rc1"));
         assert!(ok.stderr.contains("warn"));
         assert!(!ok.timed_out);
 
@@ -475,18 +461,9 @@ mod tests {
         assert_eq!(slow.code, None);
         assert!(slow.stderr.contains("ENGINE_TIMEOUT"));
         assert!(slow.duration_ms < 3000, "child must be killed promptly");
-
-        let secret = b"stdin-secret-regression";
-        let stdin_result = run_argv_with_stdin(
-            Path::new("/bin/sh"),
-            "credential_set",
-            &["-c", "cat"],
-            secret,
-            Duration::from_secs(5),
-        );
-        assert!(stdin_result.ok);
-        assert_eq!(stdin_result.stdout, "stdin-secret-regression");
-        assert!(!stdin_result.stderr.contains("stdin-secret-regression"));
+        // The timeout note must never echo argv (a task prompt travels
+        // as an argument in Engine v0.6).
+        assert!(!slow.stderr.contains("sleep 5"));
     }
 
     #[test]

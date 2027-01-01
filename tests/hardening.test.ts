@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  AUDIT_RELEASE,
   GUI_VERSION,
   normalizeStatus,
   parseConnectOutcome,
-  parseEventLine,
+  parseConnectResult,
+  parseStopResult,
   redact,
   redactValue,
 } from "../src/engine/adapter";
 import { filterCommands, type CommandPaletteItem } from "../src/components/CommandPalette";
-import { reportedRecordingActive } from "../src/pages/activity-utils";
 import type { EngineRunResult } from "../src/engine/types";
 
 function runResult(stdout: string, ok = true): EngineRunResult {
@@ -47,46 +48,44 @@ describe("normalizeStatus negation", () => {
 });
 
 describe("connect outcome parsing", () => {
-  it("parses the bare v0.5.2 outcome strings", () => {
-    expect(parseConnectOutcome(runResult('"added"'))).toBe("added");
-    expect(parseConnectOutcome(runResult('"already_connected"'))).toBe("already_connected");
-    expect(parseConnectOutcome(runResult('"already_disconnected"'))).toBe("already_disconnected");
+  it("parses the v0.6 {outcome, path} object", () => {
+    expect(parseConnectResult(runResult('{"outcome":"added","path":"/home/x/.claude.json"}')))
+      .toEqual({ outcome: "added", path: "/home/x/.claude.json" });
+    expect(parseConnectOutcome(runResult('{"outcome":"already_connected","path":"p"}')))
+      .toBe("already_connected");
+    expect(parseConnectOutcome(runResult('{"outcome":"already_disconnected","path":"p"}')))
+      .toBe("already_disconnected");
+  });
+
+  it("never guesses success from bare strings, prose or failures", () => {
+    // The v0.5.2 bare-string shape is not a v0.6 reply.
+    expect(parseConnectOutcome(runResult('"added"'))).toBe("unknown");
     expect(parseConnectOutcome(runResult("Connected codex"))).toBe("unknown");
-    expect(parseConnectOutcome(runResult('"added"', false))).toBe("unknown");
+    expect(parseConnectOutcome(runResult('{"outcome":"added","path":"p"}', false))).toBe("unknown");
+    expect(parseConnectOutcome(runResult('{"outcome":"surprise","path":"p"}'))).toBe("unknown");
   });
 });
 
-describe("schema 1 event lines", () => {
-  const line = (sequence: string, fact: unknown) => JSON.stringify({
-    stamp: {
-      schema: 1,
-      instance_id: "00000000-0000-0000-0000-000000000001",
-      sequence,
-      mono_us: "123",
-    },
-    session_id: "session-1",
-    fact,
+describe("stop reply parsing", () => {
+  it("parses a live-session stop reply", () => {
+    const stop = parseStopResult(runResult('{"ok":true,"message":"session stopped","held_after":0}'));
+    expect(stop).toEqual({ ok: true, ipcConnected: true, heldAfter: 0, message: "session stopped" });
   });
 
-  it("uses instance+sequence as the dedupe id and names the fact", () => {
-    const event = parseEventLine(line("7", { turn_opened: {} }), 0);
-    expect(event?.id).toBe("00000000-0000-0000-0000-000000000001:7");
-    expect(event?.title).toBe("turn opened");
+  it("distinguishes no-listener emergency release from a session stop", () => {
+    const stop = parseStopResult(runResult(
+      '{"ok":true,"ipc_connected":false,"note":"connection refused","held_after":0}',
+    ));
+    expect(stop.ok).toBe(true);
+    expect(stop.ipcConnected).toBe(false);
+    expect(stop.heldAfter).toBe(0);
   });
 
-  it("surfaces gap facts as warnings with the missing range", () => {
-    const event = parseEventLine(line("12", { gap: { first_missing: "8", last_missing: "12" } }), 0);
-    expect(event?.level).toBe("warn");
-    expect(event?.title).toContain("8");
-    expect(event?.title).toContain("12");
-  });
-});
-
-describe("recording contradiction", () => {
-  it("treats contradictory state/boolean payloads as unknown, never idle", () => {
-    expect(reportedRecordingActive({ recording: { active: false, state: "recording" } })).toBeNull();
-    expect(reportedRecordingActive({ recording: { active: true, state: "idle" } })).toBeNull();
-    expect(reportedRecordingActive({ recording: { active: false, state: "idle" } })).toBe(false);
+  it("reports unparseable replies as unknown, not success", () => {
+    const stop = parseStopResult(runResult("stopped maybe", false));
+    expect(stop.ok).toBe(false);
+    expect(stop.ipcConnected).toBeNull();
+    expect(stop.heldAfter).toBeNull();
   });
 });
 
@@ -101,7 +100,11 @@ describe("command palette Persian variants", () => {
 });
 
 describe("version consistency", () => {
-  it("GUI version matches the 0.0.3 package baseline", () => {
-    expect(GUI_VERSION).toBe("0.0.3");
+  it("GUI version matches the 0.0.4 package baseline", () => {
+    expect(GUI_VERSION).toBe("0.0.4");
+  });
+
+  it("audited engine baseline is the v0.6.0-rc1 release candidate", () => {
+    expect(AUDIT_RELEASE).toBe("v0.6.0-rc1");
   });
 });

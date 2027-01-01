@@ -135,11 +135,12 @@ in the source package, or a Rust version older than the crate requires
 
 ---
 
-## 4. Manual QA checklist
+## 4. Manual QA checklist (Engine v0.6.0-rc1 / Desktop v0.0.4)
 
 Install from the NSIS installer (not just the raw `.exe`) on a machine/profile
 without Node/Rust in `PATH` if possible. Tick each item; note exact behavior
-when it differs.
+when it differs. The bundled Engine is a **release candidate**; config must be
+`version = 3` (back up any v0.5.x `deskdive.toml` first).
 
 ### Install & first run
 
@@ -147,146 +148,91 @@ when it differs.
       **More info → Run anyway** proceeds.
 - [ ] App appears in Start menu as **DeskDive Desktop** and launches without
       Node/Rust installed.
-- [ ] First-run onboarding walks through: welcome → engine detection →
-      model → permissions → safe trial task → floating bar appears.
-- [ ] With the engine **not installed**: onboarding/app says the engine was
-      not found, offers official install guidance + re-check, and shows **no**
-      fake status/sample data.
-- [ ] With the engine installed: version shown in the app matches
-      `deskdive --version`; executable path shown is correct.
-- [ ] Settings → engine path: entering the full `deskdive.exe` path manually
-      and re-checking connects successfully.
+- [ ] First-run onboarding: welcome → engine detection → model (config v3) →
+      permissions → safe Plan trial task → floating bar.
+- [ ] Engine version shown matches `deskdive --version` (**0.6.0-rc1**) and
+      the executable path shown is the bundled sidecar.
+- [ ] With an old `version = 1` config present: doctor reports config not ok
+      with a clear detail; after migrating to `version = 3`, doctor passes.
+- [ ] Settings → engine path override still works.
 
 ### Floating bar, tray, shortcut
 
-- [ ] Dynamic Notch appears top-center on the selected display, always on
-      top, and does **not** steal focus at startup or during idle polling.
-- [ ] `Ctrl+Alt+G` shows/hides the bar from inside another app.
-- [ ] `Esc` hides the bar.
-- [ ] Bar collapses to the state orb when idle; orb/tray color matches state
-      (ready / listening / working / waiting-for-confirm / error).
-- [ ] Tray menu items each work; note that tray mute is a Desktop-local
-      preference and does not prove Engine mute state.
-- [ ] With multiple displays, choose each display from the Notch selector;
-      it remains centered on the selected display after resize and restart.
-- [ ] Compact and expanded Notch both show a red **REC** indicator while the
-      Engine reports recording/protected_paused/stopping.
-- [ ] Minimize or hide the main window while recording: REC remains visible
-      in the independent Notch; stop recording and confirm the indicator clears.
-- [ ] Make recording status unavailable after a previously active state:
-      Notch shows **REC?**, not a false stopped/idle state; when Engine reports
-      idle again, REC? clears.
-- [ ] Bar over a fullscreen app/game: note behavior (visible? focus issues?).
+- [ ] Dynamic Notch top-center on the selected display, always on top, does
+      not steal focus at startup.
+- [ ] `Ctrl+Alt+G` shows/hides; `Esc` collapses.
+- [ ] Notch task submit runs one task; a second submit (main window + Notch)
+      gets a clear busy error. The argv-visibility warning is shown.
+- [ ] Notch Stop during a task stops it; held keys are released.
+- [ ] No REC/REC? indicator is shown (Engine v0.6 has no recording status).
+- [ ] Tray menu items work; tray mute is Desktop-local (browser dictation).
+- [ ] Multi-display Notch selection persists after restart.
 
-### Engine behavior & safety gate
+### Engine behavior & safety
 
-- [ ] Home status line and System → Diagnostics checks match raw
-      `deskdive doctor --json` output (spot-check daemon, capture, HUD,
-      models). Save a **redacted** copy of the doctor JSON for the parser
-      tests — this verifies the schema assumption.
-- [ ] Self-check from Diagnostics runs and shows the engine's real result.
-- [ ] A safe task with Engine execution mode set to a non-applying mode
-      changes nothing on the desktop. (There is no Desktop-local Show/Do
-      mode; execution mode is Engine-owned.)
-- [ ] A high-impact task pauses at the engine's Confirm (HUD) and does
-      nothing until approved; rejecting it does nothing. Physical takeover
-      may require local resume in the Engine HUD; Desktop cannot clear it.
-- [ ] Target ring is shown on the real desktop before a click.
-- [ ] **Stop** button during a task stops it; held keys are released.
-- [ ] Physical takeover: moving the mouse/typing during a task pauses
-      automation.
-- [ ] Activity → Events shows live events while a task runs; stopping the
-      stream works; restarting it works (no duplicate/dead stream).
-- [ ] Kill/close the engine mid-stream: UI shows a clear disconnect error
-      (not silence, not a freeze) and recovers via re-check after restart.
-- [ ] Connections: connect **one** host (e.g. Claude Code or Codex) and
-      verify registration inside that host; result shown matches reality.
-- [ ] Models → Providers: add, edit, test, route and remove a test provider;
-      provider endpoints with URL user-info or secret query parameters are
-      rejected with guidance to use an Engine credential.
-- [ ] Models → Credentials: store a test secret; the field clears on success
-      and failure; only names appear after refresh; remove the test credential.
-- [ ] Credential and provider responses redact keys in camelCase, snake_case
-      and kebab-case, plus URL user-info and secret query values.
-- [ ] Activity → History: load a long range, search by state, session,
-      generation, turn and action; page forward/back; filtering resets the page
-      and empty matches show a no-results state.
-- [ ] Activity → Recording: controls stay disabled until Engine reports a
-      known state; start/stop both require confirmation and the status follows
-      Engine responses (not optimistic UI state).
-- [ ] Diagnostics/log export contains **no** tokens, keys, or passwords
-      (search the exported file for `sk-`, `Bearer`, `api_key`).
+- [ ] System → Diagnostics facts match raw `deskdive --json doctor` output
+      (config, credentials, display, capture, audio, ffmpeg). Save a
+      **redacted** doctor JSON for parser tests.
+- [ ] `doctor --auth` with a missing `api_key_env` variable fails clearly
+      (config and/or credentials not ok); with it set, credentials are
+      reported present. This is a presence check only, not an endpoint
+      probe. No secret value appears anywhere.
+- [ ] Self-check runs and shows the Engine's real JSON fields. Note
+      `capture_ok:false` alone may still exit 0 upstream; the UI must not
+      present that as a full pass.
+- [ ] **Plan** task changes nothing on the desktop; **Guide** only overlays;
+      **Run** acts. Outcome badge/meta (mode, topology, turns, effects)
+      matches the Engine report.
+- [ ] No confirmation popup appears; moving the mouse / pressing a key
+      during a Run task takes over instantly and releases held inputs.
+- [ ] A `[boundaries]` blocked/private app is not acted on.
+- [ ] Stop with no session running reports "no active session answered"
+      (not a fake session stop); stop during a session halts it.
+- [ ] Task prompt does not appear in Desktop history, diagnostics export,
+      or error messages (it is argv-visible in Task Manager while running —
+      that is the documented v0.6 constraint).
+- [ ] Connections: connect one host (incl. **Gemini CLI**) and verify the
+      registration inside that host; the reported config path is correct.
+      Repeat connect says an entry already exists; disconnect of a
+      customized entry does not claim removal. After restart, no badge is
+      presented as current registration status.
+- [ ] Connect → `mcp --print-config` output is valid JSON.
+- [ ] Activity → Recording: 5 s / 15 fps recording saves an MP4 in Videos
+      (or Downloads) and reports frames/bytes; without ffmpeg on PATH the
+      Engine error is shown plainly and doctor shows ffmpeg missing.
+- [ ] Removed surfaces explain themselves and offer no dead controls:
+      Live snapshot, Providers, Credentials, Voice mic test, Memory,
+      History/Usage, Event stream, daemon/session controls, runtime
+      settings.
+- [ ] Diagnostics export contains **no** tokens/keys/passwords (search for
+      `sk-`, `Bearer`, `api_key`).
 
 ### Language, theme, settings
 
-- [ ] Persian UI is fully RTL; paths/commands/model names stay LTR and
-      readable; no clipped or overlapping text in any of the 6 sections.
-- [ ] English UI is fully LTR; switching language needs no restart (or says
-      if it does).
-- [ ] Light and dark themes both look correct in all 6 sections + bar.
-- [ ] Settings persist across app restart (language, theme, engine path,
-      shortcut, pointer preset).
+- [ ] Persian UI fully RTL; paths/commands stay LTR; no clipped text in any
+      of the 6 sections + Notch.
+- [ ] English UI fully LTR; language switch needs no restart.
+- [ ] Light/dark themes correct everywhere.
+- [ ] Settings persist across restart.
 
 ### Upgrade & uninstall
 
-- [ ] Installing a newer build over the old one keeps settings.
-- [ ] Uninstall via Settings → Apps removes the app; note whether user data
-      under `%APPDATA%\DeskDiveDesktop` remains (expected) and whether the
-      engine is untouched (expected).
+- [ ] Installing v0.0.4 over v0.0.3 keeps Desktop settings; Engine config
+      v3 migration is the user's explicit step (Desktop never rewrites it).
+- [ ] Uninstall removes the app; note leftover user data (expected).
 
 ---
 
 ## 5. How to report results
 
-Send back this block, filled in. Exact outputs beat summaries.
-
 ```text
 Windows version:            (e.g. Windows 11 23H2 x64)
-Node / npm:                 (node --version / npm --version)
-Rust:                       (rustc --version)
-Engine version + path:      (deskdive --version output; full path if not on PATH)
-npm test:                   PASS (n tests) / FAIL (paste output)
-npm run build:              PASS / FAIL (paste last 50 lines)
-npm run tauri build:        PASS / FAIL (paste last 50 lines)
+Engine version + path:      (deskdive --version; bundled sidecar?)
+Config:                     (version = 3? topology? provider kind?)
+npm test / typecheck:       PASS (n tests) / FAIL (paste output)
+cargo test --no-default-features: PASS (n tests) / FAIL
 Installer file + SHA256:    (filename, size, hash)
-Manual QA:                  (list of checklist items that FAILED or behaved
-                             differently, with exact messages/screenshots;
-                             "all passed" if none)
-Doctor JSON schema:         (attach redacted `deskdive doctor --json` output)
-Notes:                      (anything surprising: focus, SmartScreen,
-                             antivirus, performance)
+Manual QA:                  (failed items with exact messages/screenshots)
+Doctor JSON:                (attach redacted `deskdive --json doctor` output)
+Notes:                      (anything surprising)
 ```
-
-Screenshots of the floating bar and each section in Persian + English, light +
-dark, are the fastest way to catch layout regressions — attach them if you can.
-
-### Added 2026-12-29 (hardening pass; run only after issues are declared done)
-
-> Owner instruction: do not build an installer until the issues are
-> finished. This checklist is for that later QA run, not an instruction to
-> build now.
-
-- [ ] Host connect: outcome wording matches reality for first connect
-      (registered), repeat connect (entry already existed, kept as-is), and
-      disconnect of a customized entry (may remain; UI must not claim removed).
-      After app restart, no registration badge is shown as current status.
-- [ ] Double submit: submit a task from the main window and the Notch at the
-      same time; exactly one runs, the other gets a clear busy error.
-- [ ] Stop mid-task: Notch does not show paused before the Engine
-      acknowledges; final state comes from the Engine outcome.
-- [ ] Events with `[session_events]` disabled: stream reports disabled/empty
-      instead of claiming live forever. Restart the daemon mid-stream: stream
-      re-bootstraps without duplicates or a dead cursor. Generate >4096
-      events: stream pages instead of dying.
-- [ ] Recording status unavailable at app start: Notch shows REC? (unknown),
-      never idle, until the Engine reports a known state.
-- [ ] Memory list and runtime settings with daemon stopped: panels report
-      daemon not running and do **not** start it; explicit Daemon Start works.
-- [ ] Credential overwrite of an existing name requires confirmation.
-- [ ] History/Usage: changing day range clears previous range data; usage
-      with unknown pricing is never presented as a complete total.
-- [ ] Safety tab shows no local presets; changing Engine runtime settings
-      (mode/pacing/HUD/mute) reflects Engine acknowledgement only.
-- [ ] Keyboard: Ctrl+K / Ctrl+, / Ctrl+R do nothing in the Notch window or
-      while a dialog/palette is open; confirm dialog traps Tab and Escape
-      cancels.
